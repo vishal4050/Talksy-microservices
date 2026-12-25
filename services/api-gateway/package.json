@@ -1,0 +1,19 @@
+{
+  "name": "@talksy/api-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "@talksy/shared": "*",
+    "cors": "^2.8.5",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "http-proxy-middleware": "^3.0.5",
+    "rate-limit-redis": "^4.2.0"
+  }
+}
