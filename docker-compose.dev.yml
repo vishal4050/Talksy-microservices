@@ -1,0 +1,9 @@
+# Used by "npm run infra": opens MongoDB and Redis to your computer only, so the
+# services can run with Node directly.
+services:
+  mongo:
+    networks: [internal, outbound]
+    ports: ["127.0.0.1:27017:27017"]
+  redis:
+    networks: [internal, outbound]
+    ports: ["127.0.0.1:6379:6379"]

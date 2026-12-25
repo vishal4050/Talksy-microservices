@@ -1,0 +1,181 @@
+name: talksy
+
+# Each service only gets the secrets it needs.
+x-service: &service
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [internal]
+  depends_on:
+    mongo: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  client:
+    build:
+      context: ./client
+      args:
+        VITE_SERVER: ${PUBLIC_API_URL:-http://localhost:3000}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    networks: [public]
+    ports: ["5173:80"]
+
+  # The only backend service reachable from outside.
+  api-gateway:
+    <<: *service
+    build: { context: ., args: { SERVICE: api-gateway } }
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?run npm run setup}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?run npm run setup}@redis:6379"
+      CLIENT_URL: "${CLIENT_URL:-http://localhost:5173,http://localhost:4173}"
+      PUBLIC_API_URL: "${PUBLIC_API_URL:-http://localhost:3000}"
+      TRUST_PROXY: "${TRUST_PROXY:-0}"
+      AUTH_RATE_LIMIT: "${AUTH_RATE_LIMIT:-30}"
+      API_RATE_LIMIT: "${API_RATE_LIMIT:-600}"
+      USER_SERVICE_URL: http://user-service:4001
+      CHAT_SERVICE_URL: http://chat-service:4002
+      MESSAGE_SERVICE_URL: http://message-service:4003
+      MEDIA_SERVICE_URL: http://media-service:4004
+      REALTIME_SERVICE_URL: http://realtime-service:4005
+      ADMIN_SERVICE_URL: http://admin-service:4006
+    networks: [public, internal]
+    ports: ["3000:3000"]
+
+  user-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: user-service } }
+    environment:
+      NODE_ENV: production
+      PORT: 4001
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?run npm run setup}"
+      MONGO_URI: "${DOCKER_MONGO_URI:-mongodb://talksy:${MONGO_PASSWORD:?run npm run setup}@mongo:27017/?authSource=admin}"
+      USER_DB_NAME: "${USER_DB_NAME:-talksy_users}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?run npm run setup}@redis:6379"
+      PUBLIC_API_URL: "${PUBLIC_API_URL:-http://localhost:3000}"
+      COOKIE_SAMESITE: "${COOKIE_SAMESITE:-strict}"
+      MAX_FILE_SIZE_MB: "${MAX_FILE_SIZE_MB:-5}"
+      CHAT_SERVICE_URL: http://chat-service:4002
+      MEDIA_SERVICE_URL: http://media-service:4004
+    networks: [internal, outbound]
+
+  chat-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: chat-service } }
+    environment:
+      NODE_ENV: production
+      PORT: 4002
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?run npm run setup}"
+      MONGO_URI: "${DOCKER_MONGO_URI:-mongodb://talksy:${MONGO_PASSWORD:?run npm run setup}@mongo:27017/?authSource=admin}"
+      CHAT_DB_NAME: "${CHAT_DB_NAME:-talksy_chats}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?run npm run setup}@redis:6379"
+      USER_SERVICE_URL: http://user-service:4001
+    networks: [internal, outbound]
+
+  message-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: message-service } }
+    environment:
+      NODE_ENV: production
+      PORT: 4003
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?run npm run setup}"
+      MONGO_URI: "${DOCKER_MONGO_URI:-mongodb://talksy:${MONGO_PASSWORD:?run npm run setup}@mongo:27017/?authSource=admin}"
+      MESSAGE_DB_NAME: "${MESSAGE_DB_NAME:-talksy_messages}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?run npm run setup}@redis:6379"
+      MAX_FILE_SIZE_MB: "${MAX_FILE_SIZE_MB:-5}"
+      USER_SERVICE_URL: http://user-service:4001
+      CHAT_SERVICE_URL: http://chat-service:4002
+      MEDIA_SERVICE_URL: http://media-service:4004
+    networks: [internal, outbound]
+
+  media-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: media-service } }
+    environment:
+      NODE_ENV: production
+      PORT: 4004
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?run npm run setup}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?run npm run setup}@redis:6379"
+      PUBLIC_API_URL: "${PUBLIC_API_URL:-http://localhost:3000}"
+      MAX_FILE_SIZE_MB: "${MAX_FILE_SIZE_MB:-5}"
+      CLOUDINARY_CLOUD_NAME: "${CLOUDINARY_CLOUD_NAME:-}"
+      CLOUDINARY_API_KEY: "${CLOUDINARY_API_KEY:-}"
+      CLOUDINARY_API_SECRET: "${CLOUDINARY_API_SECRET:-}"
+    networks: [internal, outbound]
+    volumes: ["uploads:/app/services/media-service/uploads"]
+
+  realtime-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: realtime-service } }
+    environment:
+      NODE_ENV: production
+      PORT: 4005
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?run npm run setup}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?run npm run setup}@redis:6379"
+      PUBLIC_API_URL: "${PUBLIC_API_URL:-http://localhost:3000}"
+      CHAT_SERVICE_URL: http://chat-service:4002
+      MESSAGE_SERVICE_URL: http://message-service:4003
+
+  admin-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: admin-service } }
+    environment:
+      NODE_ENV: production
+      PORT: 4006
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:?run npm run setup}"
+      ADMIN_SECRET_KEY: "${ADMIN_SECRET_KEY:?run npm run setup}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?run npm run setup}@redis:6379"
+      PUBLIC_API_URL: "${PUBLIC_API_URL:-http://localhost:3000}"
+      COOKIE_SAMESITE: "${COOKIE_SAMESITE:-strict}"
+      USER_SERVICE_URL: http://user-service:4001
+      CHAT_SERVICE_URL: http://chat-service:4002
+      MESSAGE_SERVICE_URL: http://message-service:4003
+
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    networks: [internal]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: talksy
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?run npm run setup}
+    volumes: ["mongo-data:/data/db"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    networks: [internal]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run npm run setup}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+networks:
+  public:
+  # No way in or out: databases and services are not reachable from outside.
+  internal:
+    internal: true
+  # For services that call Cloudinary or MongoDB Atlas.
+  outbound:
+
+volumes:
+  mongo-data:
+  redis-data:
+  uploads:
