@@ -1,0 +1,161 @@
+import { DOMAIN, ErrorHandler, TryCatch } from "@talksy/shared";
+import { bus, chatService, getChatForMember, loadUsers, mediaService } from "./clients.js";
+import { assertEnvelope } from "./envelope.js";
+import { Message } from "./model.js";
+
+const PER_PAGE = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Saves the message, then announces it. realtime-service delivers it.
+const saveMessage = async ({ chat, senderId, content, attachments = [] }) => {
+  const findUser = await loadUsers([senderId]);
+  const message = await Message.create({
+    chat: chat._id,
+    sender: senderId,
+    content,
+    attachments,
+  });
+
+  await bus.publish(DOMAIN.MESSAGE_CREATED, {
+    chatId: chat._id,
+    members: chat.members,
+    message: {
+      _id: message._id,
+      content,
+      attachments,
+      chat: chat._id,
+      sender: { _id: senderId, name: findUser(senderId).name },
+      createdAt: message.createdAt,
+    },
+  });
+  return message;
+};
+
+export const sendAttachments = TryCatch(async (req, res, next) => {
+  const uploads = req.files || [];
+  if (!uploads.length)
+    return next(new ErrorHandler("Please Upload Attachments", 400));
+
+  const { chatId, content } = req.body;
+  const chat = await getChatForMember(chatId, req.user);
+  assertEnvelope(content, chat);
+
+  // Files arrive encrypted. Their names and types are inside the envelope.
+  const form = new FormData();
+  uploads.forEach(({ buffer }) => form.append("files", new Blob([buffer]), "encrypted"));
+  const { files } = await mediaService.post("/internal/media/encrypted", form);
+
+  try {
+    const message = await saveMessage({
+      chat,
+      senderId: req.user,
+      content,
+      attachments: files,
+    });
+    res.json({ success: true, message });
+  } catch (error) {
+    await bus.publish(DOMAIN.MEDIA_ORPHANED, {
+      publicIds: files.map((file) => file.public_id),
+    });
+    throw error;
+  }
+});
+
+export const getMessages = TryCatch(async (req, res) => {
+  const chat = req.params.id;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  await getChatForMember(chat, req.user);
+
+  const [messages, total] = await Promise.all([
+    Message.find({ chat })
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * PER_PAGE)
+      .limit(PER_PAGE)
+      .lean(),
+    Message.countDocuments({ chat }),
+  ]);
+  const findUser = await loadUsers(messages.map(({ sender }) => sender));
+
+  res.json({
+    success: true,
+    messages: messages.reverse().map((message) => {
+      const { _id, name } = findUser(message.sender);
+      return { ...message, sender: { _id, name } };
+    }),
+    totalPages: Math.ceil(total / PER_PAGE),
+  });
+});
+
+// -------------------------------------------------------------- internal
+
+// Text messages arrive over the socket, through realtime-service.
+export const createMessage = TryCatch(async (req, res) => {
+  const { chatId, senderId, content } = req.body;
+  const chat = await getChatForMember(chatId, senderId);
+  assertEnvelope(content, chat);
+  const message = await saveMessage({ chat, senderId, content });
+  res.status(201).json({ messageId: message._id });
+});
+
+export const getAllMessages = TryCatch(async (_req, res) => {
+  const [messages, { chats }] = await Promise.all([
+    // Admins see who wrote when. The content is not even loaded.
+    Message.find({}, "-content").lean(),
+    chatService.get("/internal/chats"),
+  ]);
+  const findUser = await loadUsers(messages.map(({ sender }) => sender));
+  const isGroup = new Map(chats.map((chat) => [chat._id, chat.groupChat]));
+
+  res.json({
+    messages: messages.map(({ _id, attachments, sender, chat, createdAt }) => {
+      const { _id: senderId, name, avatar } = findUser(sender);
+      return {
+        _id,
+        attachmentCount: attachments.length,
+        createdAt,
+        chat,
+        groupChat: isGroup.get(String(chat)) ?? false,
+        sender: { _id: senderId, name, avatar },
+      };
+    }),
+  });
+});
+
+export const getCountsByChat = TryCatch(async (_req, res) => {
+  const counts = await Message.aggregate([
+    { $group: { _id: "$chat", total: { $sum: 1 } } },
+  ]);
+  res.json({ counts });
+});
+
+export const getMessageStats = TryCatch(async (_req, res) => {
+  const now = Date.now();
+  const [messagesCount, recent] = await Promise.all([
+    Message.countDocuments(),
+    Message.find({ createdAt: { $gt: new Date(now - 7 * DAY_MS) } }, "createdAt").lean(),
+  ]);
+
+  // Index 6 is the last 24 hours, index 0 is seven days ago.
+  const messagesChart = new Array(7).fill(0);
+  recent.forEach(({ createdAt }) => {
+    const daysAgo = Math.max(0, Math.floor((now - createdAt.getTime()) / DAY_MS));
+    if (daysAgo < 7) messagesChart[6 - daysAgo]++;
+  });
+
+  res.json({ messagesCount, messagesChart });
+});
+
+// ---------------------------------------------------------------- events
+
+export const onChatDeleted = async ({ chatId }) => {
+  const withFiles = await Message.find(
+    { chat: chatId, "attachments.0": { $exists: true } },
+    "attachments"
+  ).lean();
+  const publicIds = withFiles.flatMap(({ attachments }) =>
+    attachments.map((file) => file.public_id)
+  );
+
+  if (publicIds.length) await bus.publish(DOMAIN.MEDIA_ORPHANED, { publicIds });
+  await Message.deleteMany({ chat: chatId });
+};
