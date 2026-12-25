@@ -3,9 +3,11 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
 import {
+  GET_ONLINE_USERS,
   NEW_MESSAGE_ALERT,
   NEW_REQUEST,
   ONLINE_USERS,
+  PRESENCE,
   REFETCH_CHATS,
 } from "../../constants/events";
 import { useErrors, useSocketEvents } from "../../hooks/hook";
@@ -73,11 +75,19 @@ const AppLayout = () => (WrappedComponent) => {
 
     const refetchListener = useCallback(() => {
       refetch();
+      socket.emit(GET_ONLINE_USERS);
       navigate("/");
-    }, [refetch, navigate]);
+    }, [refetch, navigate, socket]);
 
     const onlineUsersListener = useCallback((data) => {
       setOnlineUsers(data);
+    }, []);
+
+    const presenceListener = useCallback(({ userId, online }) => {
+      setOnlineUsers((prev) => {
+        const others = prev.filter((id) => id !== userId);
+        return online ? [...others, userId] : others;
+      });
     }, []);
 
     const eventHandlers = {
@@ -85,9 +95,14 @@ const AppLayout = () => (WrappedComponent) => {
       [NEW_REQUEST]: newRequestListener,
       [REFETCH_CHATS]: refetchListener,
       [ONLINE_USERS]: onlineUsersListener,
+      [PRESENCE]: presenceListener,
     };
 
     useSocketEvents(socket, eventHandlers);
+
+    useEffect(() => {
+      socket.emit(GET_ONLINE_USERS);
+    }, [socket]);
 
     return (
       <>
@@ -137,7 +152,14 @@ const AppLayout = () => (WrappedComponent) => {
             )}
           </Grid>
           <Grid item xs={12} sm={8} md={5} lg={6} height={"100%"}>
-            <WrappedComponent {...props} chatId={chatId} user={user} />
+            {/* The key gives each chat a fresh page: nothing from the previous
+                chat, above all its member list, can be reused by mistake. */}
+            <WrappedComponent
+              key={chatId}
+              {...props}
+              chatId={chatId}
+              user={user}
+            />
           </Grid>
 
           <Grid

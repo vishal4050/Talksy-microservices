@@ -40,7 +40,7 @@ const Search = () => {
   useEffect(() => {
     const timeOutId = setTimeout(() => {
       searchUser(search.value)
-        .then(({ data }) => setUsers(data.users || []))
+        .then(({ data }) => setUsers(data?.users || []))
         .catch((e) => console.log(e));
     }, 1000);
 
@@ -55,6 +55,7 @@ const Search = () => {
         <DialogTitle textAlign={"center"}>Find People</DialogTitle>
         <TextField
           label=""
+          placeholder="At least 2 letters of a name"
           value={search.value}
           onChange={search.changeHandler}
           variant="outlined"

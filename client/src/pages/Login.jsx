@@ -21,10 +21,15 @@ import { bgGradient } from "../constants/color";
 import { server } from "../constants/config";
 import { userExists } from "../redux/reducers/auth";
 import { usernameValidator } from "../utils/validators";
+import { unlockAccount } from "../crypto/account";
+import { createIdentity, deriveSecrets, MIN_PASSWORD } from "../crypto/keys";
+import { cleanAvatar } from "../utils/avatar";
+import UpgradeAccount from "../components/auth/UpgradeAccount";
 
 const Login = () => {
   const [isLogin, setIsLogin] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+  const [isUpgrade, setIsUpgrade] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
 
@@ -45,28 +50,25 @@ const Login = () => {
     const toastId = toast.loading("Logging In...");
 
     setIsLoading(true);
-    const config = {
-      withCredentials: true,
-      headers: {
-        "Content-Type": "application/json",
-      },
-    };
 
     try {
+      // The password stays in the browser, see crypto/keys.js.
+      const { loginKey, backupKey } = await deriveSecrets(
+        username.value,
+        password.value
+      );
       const { data } = await axios.post(
         `${server}/api/v1/user/login`,
-        {
-          username: username.value,
-          password: password.value,
-        },
-        config
+        { username: username.value, password: loginKey },
+        { withCredentials: true }
       );
+      await unlockAccount(data.user, data.keyBackup, backupKey);
       dispatch(userExists(data.user));
       toast.success(data.message, {
         id: toastId,
       });
     } catch (error) {
-      toast.error(error?.response?.data?.message || "Something Went Wrong", {
+      toast.error(error?.response?.data?.message || error.message || "Something Went Wrong", {
         id: toastId,
       });
     } finally {
@@ -79,36 +81,45 @@ const Login = () => {
   const handleSignUp = async (e) => {
     e.preventDefault();
 
+    if (!avatar.file) return toast.error("Please choose a profile picture");
+    if (password.value.length < MIN_PASSWORD)
+      return toast.error(`Password needs at least ${MIN_PASSWORD} characters`);
+
     const toastId = toast.loading("Signing Up...");
     setIsLoading(true);
 
-    const formData = new FormData();
-    formData.append("avatar", avatar.file);
-    formData.append("name", name.value);
-    formData.append("bio", bio.value);
-    formData.append("username", username.value);
-    formData.append("password", password.value);
-
-    const config = {
-      withCredentials: true,
-      headers: {
-        "Content-Type": "multipart/form-data",
-      },
-    };
-
     try {
+      const { loginKey, backupKey } = await deriveSecrets(
+        username.value,
+        password.value
+      );
+      const { publicKeys, keyBackup } = await createIdentity(
+        username.value,
+        backupKey
+      );
+
+      const formData = new FormData();
+      formData.append("avatar", await cleanAvatar(avatar.file), "avatar.jpg");
+      formData.append("name", name.value);
+      formData.append("bio", bio.value);
+      formData.append("username", username.value);
+      formData.append("password", loginKey);
+      formData.append("publicKeys", JSON.stringify(publicKeys));
+      formData.append("keyBackup", JSON.stringify(keyBackup));
+
       const { data } = await axios.post(
         `${server}/api/v1/user/new`,
         formData,
-        config
+        { withCredentials: true }
       );
+      await unlockAccount(data.user, data.keyBackup, backupKey);
 
       dispatch(userExists(data.user));
       toast.success(data.message, {
         id: toastId,
       });
     } catch (error) {
-      toast.error(error?.response?.data?.message || "Something Went Wrong", {
+      toast.error(error?.response?.data?.message || error.message || "Something Went Wrong", {
         id: toastId,
       });
     } finally {
@@ -145,7 +156,9 @@ const Login = () => {
             mt:"2rem"
           }}
         >
-          {isLogin ? (
+          {isUpgrade ? (
+            <UpgradeAccount onBack={() => setIsUpgrade(false)} />
+          ) : isLogin ? (
             <>
               <Typography variant="h5">Login</Typography>
               <form
@@ -215,6 +228,15 @@ const Login = () => {
                   onClick={toggleLogin}
                 >
                   Sign Up Instead
+                </Button>
+                <Button
+                  disabled={isLoading}
+                  fullWidth
+                  size="small"
+                  color="inherit"
+                  onClick={() => setIsUpgrade(true)}
+                >
+                  Account from the old Talksy?
                 </Button>
               </form>
             </>
@@ -334,6 +356,10 @@ const Login = () => {
                     ),
                   }}
                 />
+                <Typography variant="caption" color="text.secondary">
+                  At least {MIN_PASSWORD} characters. Your password also unlocks
+                  your messages. Nobody can reset it, so write it down.
+                </Typography>
                 <Button
                   sx={{
                     marginTop: "1rem",

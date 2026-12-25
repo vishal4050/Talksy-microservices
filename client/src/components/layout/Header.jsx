@@ -17,6 +17,7 @@ import {
   Group as GroupIcon,
   Logout as LogoutIcon,
   Notifications as NotificationsIcon,
+  Password as PasswordIcon,
 } from "@mui/icons-material";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -31,10 +32,14 @@ import {
   setIsSearch,
 } from "../../redux/reducers/misc";
 import { resetNotificationCount } from "../../redux/reducers/chat";
+import { lockAccount } from "../../crypto/account";
 
 const SearchDialog = lazy(() => import("../specific/Search"));
 const NotifcationDialog = lazy(() => import("../specific/Notifications"));
 const NewGroupDialog = lazy(() => import("../specific/NewGroup"));
+const ChangePasswordDialog = lazy(() =>
+  import("../dialogs/ChangePasswordDialog")
+);
 
 const Header = () => {
   const navigate = useNavigate();
@@ -43,6 +48,8 @@ const Header = () => {
   const { isSearch, isNotification, isNewGroup } = useSelector(
     (state) => state.misc
   );
+  const [isChangePassword, setIsChangePassword] = useState(false);
+
   const { notificationCount } = useSelector((state) => state.chat);
 
   const handleMobile = () => dispatch(setIsMobile(true));
@@ -62,9 +69,12 @@ const Header = () => {
 
   const logoutHandler = async () => {
     try {
-      const { data } = await axios.get(`${server}/api/v1/user/logout`, {
-        withCredentials: true,
-      });
+      const { data } = await axios.post(
+        `${server}/api/v1/user/logout`,
+        {},
+        { withCredentials: true }
+      );
+      await lockAccount();
       dispatch(userNotExists());
       toast.success(data.message);
     } catch (error) {
@@ -132,6 +142,12 @@ const Header = () => {
               />
 
               <IconBtn
+                title={"Change Password"}
+                icon={<PasswordIcon />}
+                onClick={() => setIsChangePassword(true)}
+              />
+
+              <IconBtn
                 title={"Logout"}
                 icon={<LogoutIcon />}
                 onClick={logoutHandler}
@@ -156,6 +172,12 @@ const Header = () => {
       {isNewGroup && (
         <Suspense fallback={<Backdrop open />}>
           <NewGroupDialog />
+        </Suspense>
+      )}
+
+      {isChangePassword && (
+        <Suspense fallback={<Backdrop open />}>
+          <ChangePasswordDialog onClose={() => setIsChangePassword(false)} />
         </Suspense>
       )}
     </>

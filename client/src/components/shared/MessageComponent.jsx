@@ -2,12 +2,11 @@ import { Box, Typography } from "@mui/material";
 import React, { memo } from "react";
 import { lightBlue } from "../../constants/color";
 import moment from "moment";
-import { fileFormat } from "../../lib/features";
-import RenderAttachment from "./RenderAttachment";
+import EncryptedAttachment from "./EncryptedAttachment";
 import { motion } from "framer-motion";
 
-const MessageComponent = ({ message, user }) => {
-  const { sender, content, attachments = [], createdAt } = message;
+const MessageComponent = ({ message, body, user }) => {
+  const { sender, attachments = [], createdAt } = message;
 
   const sameSender = sender?._id === user?._id;
 
@@ -32,31 +31,38 @@ const MessageComponent = ({ message, user }) => {
         </Typography>
       )}
 
-      {content && <Typography>{content}</Typography>}
+      {body.text && (
+        <Typography
+          sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+          {...(body.notice && {
+            fontStyle: "italic",
+            color: "text.secondary",
+            variant: "body2",
+          })}
+        >
+          {body.text}
+        </Typography>
+      )}
 
-      {attachments.length > 0 &&
-        attachments.map((attachment, index) => {
-          const url = attachment.url;
-          const file = fileFormat(url);
+      {body.files.map((file, index) => (
+        <EncryptedAttachment
+          key={index}
+          file={file}
+          url={attachments[index]?.url}
+        />
+      ))}
 
-          return (
-            <Box key={index}>
-              <a
-                href={url}
-                target="_blank"
-                download
-                style={{
-                  color: "black",
-                }}
-              >
-                {RenderAttachment(file, url)}
-              </a>
-            </Box>
-          );
-        })}
+      {body.legacyUrls?.map((url) => (
+        <Box key={url}>
+          <a href={url} target="_blank" rel="noopener noreferrer">
+            Open file
+          </a>
+        </Box>
+      ))}
 
       <Typography variant="caption" color={"text.secondary"}>
         {timeAgo}
+        {body.legacy && " · old message, not end-to-end encrypted"}
       </Typography>
     </motion.div>
   );

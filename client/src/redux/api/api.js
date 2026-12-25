@@ -17,7 +17,7 @@ const api = createApi({
 
     searchUser: builder.query({
       query: (name) => ({
-        url: `user/search?name=${name}`,
+        url: `user/search?name=${encodeURIComponent(name)}`,
         credentials: "include",
       }),
       providesTags: ["User"],
@@ -52,6 +52,8 @@ const api = createApi({
     }),
 
     chatDetails: builder.query({
+      // An outdated member list would encrypt for the wrong people.
+      keepUnusedDataFor: 0,
       query: ({ chatId, populate = false }) => {
         let url = `chat/${chatId}`;
         if (populate) url += "?populate=true";

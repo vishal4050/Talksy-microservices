@@ -6,8 +6,9 @@ import axios from "axios";
 import { server } from "./constants/config";
 import { useDispatch, useSelector } from "react-redux";
 import { userExists, userNotExists } from "./redux/reducers/auth";
-import { Toaster } from "react-hot-toast";
+import toast, { Toaster } from "react-hot-toast";
 import { SocketProvider } from "./socket";
+import { isSupported, restoreAccount } from "./crypto/account";
 
 const Home = lazy(() => import("./pages/Home"));
 const Login = lazy(() => import("./pages/Login"));
@@ -29,11 +30,34 @@ const App = () => {
   const dispatch = useDispatch();
 
   useEffect(() => {
-    axios
-      .get(`${server}/api/v1/user/me`, { withCredentials: true })
-      .then(({ data }) => dispatch(userExists(data.user)))
-      .catch((err) => dispatch(userNotExists()));
+    const resume = async () => {
+      try {
+        const { data } = await axios.get(`${server}/api/v1/user/me`, {
+          withCredentials: true,
+        });
+        if (isSupported() && (await restoreAccount(data.user._id)))
+          return dispatch(userExists(data.user));
+
+        // Logged in, but the keys are gone (browser data was cleared).
+        await axios.post(
+          `${server}/api/v1/user/logout`, {}, { withCredentials: true }
+        );
+        toast("Please log in again to unlock your messages");
+        dispatch(userNotExists());
+      } catch {
+        dispatch(userNotExists());
+      }
+    };
+    resume();
   }, [dispatch]);
+
+  if (!isSupported())
+    return (
+      <p style={{ padding: "2rem" }}>
+        Talksy encrypts messages in your browser, which only works over HTTPS (or
+        on localhost). Please open this page with https:// in a current browser.
+      </p>
+    );
 
   return loader ? (
     <LayoutLoader />

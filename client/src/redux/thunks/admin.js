@@ -37,9 +37,11 @@ const getAdmin = createAsyncThunk("admin/getAdmin", async () => {
 
 const adminLogout = createAsyncThunk("admin/logout", async () => {
   try {
-    const { data } = await axios.get(`${server}/api/v1/admin/logout`, {
-      withCredentials: true,
-    });
+    const { data } = await axios.post(
+      `${server}/api/v1/admin/logout`,
+      {},
+      { withCredentials: true }
+    );
 
     return data.message;
   } catch (error) {

@@ -59,7 +59,8 @@ const Sidebar = ({ w = "100%" }) => {
   const location = useLocation();
   const dispatch = useDispatch();
 
-  const logoutHandler = () => {
+  const logoutHandler = (e) => {
+    e.preventDefault();
     dispatch(adminLogout());
   };
 
@@ -90,7 +91,7 @@ const Sidebar = ({ w = "100%" }) => {
           </Link>
         ))}
 
-        <Link onClick={logoutHandler}>
+        <Link to="/admin" onClick={logoutHandler}>
           <Stack direction={"row"} alignItems={"center"} spacing={"1rem"}>
             <ExitToAppIcon />
 

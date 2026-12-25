@@ -3,36 +3,46 @@ import React, {
   useEffect,
   useRef,
   useState,
-  useMemo, // Removed 'Fragment' from this import
+  useMemo,
 } from "react";
 import AppLayout from "../components/layout/AppLayout";
-import { IconButton, Skeleton, Stack } from "@mui/material";
+import { Alert, Button, IconButton, Skeleton, Stack, Tooltip } from "@mui/material";
 import { grayColor, orange } from "../constants/color";
 import {
   AttachFile as AttachFileIcon,
+  Lock as LockIcon,
   Send as SendIcon,
 } from "@mui/icons-material";
 import { InputBox } from "../components/styles/StyledComponents";
 import FileMenu from "../components/dialogs/FileMenu";
+import SecurityDialog from "../components/dialogs/SecurityDialog";
 import MessageComponent from "../components/shared/MessageComponent";
 import { getSocket } from "../socket";
 import {
   ALERT,
-  CHAT_JOINED,
-  CHAT_LEAVED,
   NEW_MESSAGE,
   START_TYPING,
   STOP_TYPING,
 } from "../constants/events";
-import { useChatDetailsQuery, useGetMessagesQuery } from "../redux/api/api";
+import {
+  useChatDetailsQuery,
+  useGetMessagesQuery,
+  useSendAttachmentsMutation,
+} from "../redux/api/api";
 import { useErrors, useSocketEvents } from "../hooks/hook";
 import { useInfiniteScrollTop } from "6pp";
 import { useDispatch } from "react-redux";
+import toast from "react-hot-toast";
 import { setIsFileMenu } from "../redux/reducers/misc";
 import { removeNewMessagesAlert } from "../redux/reducers/chat";
 import { TypingLoader } from "../components/layout/Loaders";
 import { useNavigate } from "react-router-dom";
-import { encryptMessage, decryptMessage } from "../utils/encryption";
+import { acceptMembers, encryptForChat, findNewMembers } from "../crypto/account";
+import { encryptFile } from "../crypto/envelope";
+import { useDecryptedMessages } from "../hooks/useDecryptedMessages";
+
+const MAX_TEXT = 4000;
+const MAX_FILE_MB = 5;
 
 const Chat = ({ chatId, user }) => {
   const socket = getSocket();
@@ -51,12 +61,17 @@ const Chat = ({ chatId, user }) => {
   const [userTyping, setUserTyping] = useState(false);
   const typingTimeout = useRef(null);
 
-  const chatDetails = useChatDetailsQuery({ chatId, skip: !chatId });
+  const chatDetails = useChatDetailsQuery(
+    { chatId, populate: true },
+    { skip: !chatId, refetchOnMountOrArgChange: true }
+  );
+  const [sendAttachments] = useSendAttachmentsMutation();
   const oldMessagesChunk = useGetMessagesQuery({ chatId, page });
 
-  const { data: oldMessages, setData: setOldMessages } = useInfiniteScrollTop(
+  const { data: oldMessages } = useInfiniteScrollTop(
     containerRef,
-    oldMessagesChunk.data?.totalPages,
+    // Nothing more to load until we know how many pages there are.
+    Math.max(1, oldMessagesChunk.data?.totalPages ?? page),
     page,
     setPage,
     oldMessagesChunk.data?.messages
@@ -67,17 +82,53 @@ const Chat = ({ chatId, user }) => {
     { isError: oldMessagesChunk.isError, error: oldMessagesChunk.error },
   ];
 
-  const members = chatDetails?.data?.chat?.members;
+  // currentData, because data can still hold the answer for another chat.
+  const chat = chatDetails.currentData?.chat;
+  const members = chat?.members;
+  const others = members?.filter(({ _id }) => _id !== user._id) || [];
+
+  const [newMembers, setNewMembers] = useState([]);
+  const [isSending, setIsSending] = useState(false);
+  const [isSecurityOpen, setIsSecurityOpen] = useState(false);
+
+  // Nobody is added to the readers of this chat without the user noticing.
+  useEffect(() => {
+    if (!members) return;
+    let current = true;
+    findNewMembers(chatId, members.map(({ _id }) => _id)).then((ids) => {
+      if (current) setNewMembers(members.filter(({ _id }) => ids.includes(_id)));
+    });
+    return () => {
+      current = false;
+    };
+  }, [chatId, members]);
+
+  const confirmMembers = async () => {
+    await acceptMembers(chatId, members.map(({ _id }) => _id));
+    setNewMembers([]);
+  };
+
+  const encrypt = async (body) => {
+    // Sent before the chat finished loading: wait for its members.
+    const current = chat ?? (await chatDetails.refetch().unwrap()).chat;
+    if (current._id !== chatId) throw new Error("Please try again");
+
+    // Checked again here, the list may have changed a moment ago.
+    const ids = current.members.map(({ _id }) => _id);
+    if ((await findNewMembers(chatId, ids)).length)
+      throw new Error("Please confirm the new members first");
+    return encryptForChat(chatId, current.members, body);
+  };
 
   const messageOnChange = (e) => {
     setMessage(e.target.value);
     if (!IamTyping) {
-      socket.emit(START_TYPING, { members, chatId });
+      socket.emit(START_TYPING, { chatId });
       setIamTyping(true);
     }
     if (typingTimeout.current) clearTimeout(typingTimeout.current);
     typingTimeout.current = setTimeout(() => {
-      socket.emit(STOP_TYPING, { members, chatId });
+      socket.emit(STOP_TYPING, { chatId });
       setIamTyping(false);
     }, 2000);
   };
@@ -87,31 +138,53 @@ const Chat = ({ chatId, user }) => {
     setFileMenuAnchor(e.currentTarget);
   };
 
-  const submitHandler = (e) => {
+  const submitHandler = async (e) => {
     e.preventDefault();
-    if (!message.trim()) return;
+    const text = message.trim();
+    if (!text || isSending) return;
 
-    const encryptedMessage = encryptMessage(message);
-    socket.emit(NEW_MESSAGE, { chatId, members, message: encryptedMessage });
-    setMessage("");
+    setIsSending(true);
+    try {
+      const content = await encrypt({ text, files: [] });
+      const reply = await socket
+        .timeout(10_000)
+        .emitWithAck(NEW_MESSAGE, { chatId, message: content })
+        .catch(() => ({ success: false, message: "No connection, not sent" }));
+      if (!reply.success) {
+        chatDetails.refetch(); // the members may have changed
+        throw new Error(reply.message || "Message not sent");
+      }
+      setMessage("");
+    } catch (error) {
+      toast.error(error.message || "Message not sent");
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const sendFiles = async (files) => {
+    if (files.some((file) => file.size > MAX_FILE_MB * 1024 * 1024))
+      throw new Error(`Files can be up to ${MAX_FILE_MB} MB`);
+
+    const encrypted = await Promise.all(files.map(encryptFile));
+    const form = new FormData();
+    form.append("chatId", chatId);
+    form.append(
+      "content",
+      await encrypt({ text: "", files: encrypted.map(({ info }) => info) })
+    );
+    encrypted.forEach(({ blob }) => form.append("files", blob, "encrypted"));
+
+    const { error } = await sendAttachments(form);
+    if (error) {
+      chatDetails.refetch();
+      throw new Error(error.data?.message || "Files not sent");
+    }
   };
 
   useEffect(() => {
-    socket.emit(CHAT_JOINED, { userId: user._id, members });
     dispatch(removeNewMessagesAlert(chatId));
-    return () => {
-      setMessages([]);
-      setMessage("");
-      setOldMessages([]);
-      setPage(1);
-      socket.emit(CHAT_LEAVED, { userId: user._id, members });
-    };
   }, [chatId]);
-
-  useEffect(() => {
-    if (bottomRef.current)
-      bottomRef.current.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
 
   useEffect(() => {
     if (chatDetails.isError) return navigate("/");
@@ -121,13 +194,7 @@ const Chat = ({ chatId, user }) => {
     (data) => {
       if (data.chatId !== chatId) return;
 
-      const decryptedContent = decryptMessage(data.message.content);
-      const decryptedMessage = {
-        ...data.message,
-        content: decryptedContent,
-      };
-
-      setMessages((prev) => [...prev, decryptedMessage]);
+      setMessages((prev) => [...prev, { ...data.message, live: true }]);
     },
     [chatId]
   );
@@ -152,11 +219,9 @@ const Chat = ({ chatId, user }) => {
     (data) => {
       if (data.chatId !== chatId) return;
       const messageForAlert = {
-        content: data.message,
-        sender: {
-          _id: "djasdhajksdhasdsadasdas",
-          name: "Admin",
-        },
+        _id: crypto.randomUUID(),
+        body: { text: String(data.message), files: [], notice: true },
+        sender: { _id: "system", name: "Talksy" },
         chat: chatId,
         createdAt: new Date().toISOString(),
       };
@@ -175,23 +240,19 @@ const Chat = ({ chatId, user }) => {
   useSocketEvents(socket, eventHandler);
   useErrors(errors);
 
-  const decryptedOldMessages = useMemo(
-    () =>
-      oldMessages?.map((msg) => ({
-        ...msg,
-        content: decryptMessage(msg.content),
-      })) || [],
-    [oldMessages]
+  const rawMessages = useMemo(
+    () => [...(oldMessages || []), ...messages],
+    [oldMessages, messages]
   );
+  const allMessages = useDecryptedMessages(rawMessages, chatId);
 
+  // Stay at the newest message, unless older pages are being read.
+  useEffect(() => {
+    if (page === 1) bottomRef.current?.scrollIntoView();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allMessages]);
 
-
-  const allMessages = [...decryptedOldMessages, ...messages];
-
-  return chatDetails.isLoading ? (
-    <Skeleton />
-  ) : (
-    // Replaced <Fragment> with <>
+  return (
     <>
       <Stack
         ref={containerRef}
@@ -205,9 +266,30 @@ const Chat = ({ chatId, user }) => {
           overflowY: "auto",
         }}
       >
-        {allMessages.map((i) => (
-          <MessageComponent key={i._id} message={i} user={user} />
+        {chatDetails.isLoading && <Skeleton />}
+
+        {allMessages.map(({ message, body }) => (
+          <MessageComponent
+            key={message._id}
+            message={message}
+            body={body}
+            user={user}
+          />
         ))}
+
+        {newMembers.length > 0 && (
+          <Alert
+            severity="warning"
+            action={
+              <Button color="inherit" size="small" onClick={confirmMembers}>
+                OK
+              </Button>
+            }
+          >
+            {newMembers.map(({ name }) => name).join(", ")} joined and can read new
+            messages. Confirm this before you write.
+          </Alert>
+        )}
 
         {userTyping && <TypingLoader />}
         <div ref={bottomRef} />
@@ -239,12 +321,23 @@ const Chat = ({ chatId, user }) => {
 
           <InputBox
             placeholder="Type Message Here..."
+            maxLength={MAX_TEXT}
             value={message}
             onChange={messageOnChange}
           />
 
+          <Tooltip title="End-to-end encrypted. Click to verify">
+            <IconButton
+              onClick={() => setIsSecurityOpen(true)}
+              aria-label="Verify encryption"
+            >
+              <LockIcon />
+            </IconButton>
+          </Tooltip>
+
           <IconButton
             type="submit"
+            disabled={isSending}
             sx={{
               rotate: "-30deg",
               bgcolor: orange,
@@ -261,8 +354,12 @@ const Chat = ({ chatId, user }) => {
         </Stack>
       </form>
 
-      <FileMenu anchorE1={fileMenuAnchor} chatId={chatId} />
-    </> // Replaced </Fragment> with </>
+      <FileMenu anchorE1={fileMenuAnchor} onSend={sendFiles} />
+
+      {isSecurityOpen && (
+        <SecurityDialog members={others} onClose={() => setIsSecurityOpen(false)} />
+      )}
+    </>
   );
 };
 

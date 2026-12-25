@@ -9,9 +9,8 @@ import {
   VideoFile as VideoFileIcon,
 } from "@mui/icons-material";
 import toast from "react-hot-toast";
-import { useSendAttachmentsMutation } from "../../redux/api/api";
 
-const FileMenu = ({ anchorE1, chatId }) => {
+const FileMenu = ({ anchorE1, onSend }) => {
   const { isFileMenu } = useSelector((state) => state.misc);
 
   const dispatch = useDispatch();
@@ -20,8 +19,6 @@ const FileMenu = ({ anchorE1, chatId }) => {
   const audioRef = useRef(null);
   const videoRef = useRef(null);
   const fileRef = useRef(null);
-
-  const [sendAttachments] = useSendAttachmentsMutation();
 
   const closeFileMenu = () => dispatch(setIsFileMenu(false));
 
@@ -32,6 +29,7 @@ const FileMenu = ({ anchorE1, chatId }) => {
 
   const fileChangeHandler = async (e, key) => {
     const files = Array.from(e.target.files);
+    e.target.value = ""; // so the same file can be picked again
 
     if (files.length <= 0) return;
 
@@ -44,19 +42,10 @@ const FileMenu = ({ anchorE1, chatId }) => {
     closeFileMenu();
 
     try {
-      const myForm = new FormData();
-
-      myForm.append("chatId", chatId);
-      files.forEach((file) => myForm.append("files", file));
-
-      const res = await sendAttachments(myForm);
-
-      if (res.data) toast.success(`${key} sent successfully`, { id: toastId });
-      else toast.error(`Failed to send ${key}`, { id: toastId });
-
-      // Fetching Here
+      await onSend(files);
+      toast.success(`${key} sent successfully`, { id: toastId });
     } catch (error) {
-      toast.error(error, { id: toastId });
+      toast.error(error.message || `Failed to send ${key}`, { id: toastId });
     } finally {
       dispatch(setUploadingLoader(false));
     }
