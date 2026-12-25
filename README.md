@@ -1,162 +1,117 @@
-# Talksy 💬
+# Talksy microservices
 
-A real-time chat application built with modern web technologies for seamless communication.
+The [Talksy](https://github.com/vishal4050/Talksy) chat app, split into seven backend services. Messages and files are end-to-end encrypted: the server stores them but cannot read them.
 
-## 🚀 Features
-
-- **Real-time messaging** - Instant message delivery with Socket.IO
-- **User authentication** - Secure user registration and login
-- **Profile management** - Customizable user profiles with image uploads
-- **Responsive design** - Works perfectly on desktop and mobile devices
-- **Modern UI** - Clean and intuitive user interface
-- **Image sharing** - Share images through Cloudinary integration
-- **Online status** - See who's online in real-time
-
-## 🛠️ Tech Stack
-
-### Frontend
-- **React.js** - User interface library
-- **CSS3** - Styling and animations
-- **Socket.IO Client** - Real-time communication
-
-### Backend
-- **Node.js** - Runtime environment
-- **Express.js** - Web framework
-- **Socket.IO** - Real-time bidirectional communication
-- **MongoDB** - Database for storing messages and user data
-- **Cloudinary** - Image upload and management
-
-## 📋 Prerequisites
-
-Before running this application, make sure you have the following installed:
-- Node.js (v14 or higher)
-- npm or yarn
-- MongoDB Atlas account
-- Cloudinary account
-
-## Steps to SetUp the Project
-
-1. **Clone github repo**
-2. **Navigate to client folder**
-3. **In cmd run** `npm install`
-4. **To start the front-end run** `npm start`
-5. **Navigate to server folder**
-6. **In cmd run** `npm install`
-7. **Edit the File name** `.example.env to .env`
-8. **Provide Mongodb URI** (https://www.mongodb.com/cloud/atlas/register) **and Cloudinary secrets** (https://cloudinary.com/) **to setup .env**
-9. **To start server run** `npm start`
-
-## 🔧 Detailed Setup Instructions
-
-### 1. Clone the Repository
-```bash
-git clone https://github.com/vishal4050/Talksy.git
-cd Talksy
+```mermaid
+flowchart LR
+  client[React client :5173] -->|REST + WebSocket| gateway[api-gateway :3000]
+  gateway --> user[user-service :4001]
+  gateway --> chat[chat-service :4002]
+  gateway --> message[message-service :4003]
+  gateway --> media[media-service :4004]
+  gateway --> realtime[realtime-service :4005]
+  gateway --> admin[admin-service :4006]
+  user --> udb[(talksy_users)]
+  chat --> cdb[(talksy_chats)]
+  message --> mdb[(talksy_messages)]
+  media --> files[(Cloudinary or disk)]
+  user & chat & message <-.events.-> redis{{Redis Streams}}
+  redis -.events.-> realtime & media
 ```
 
-### 2. Frontend Setup
-```bash
-# Navigate to client folder
-cd client
+| Service | Job |
+| --- | --- |
+| `api-gateway` | Only public entry point. Checks the login session, CORS, rate limits, forwards requests |
+| `user-service` | Sign up, login, public keys, profile, search, friend requests |
+| `chat-service` | Private chats, groups, members |
+| `message-service` | Encrypted messages and attachments |
+| `media-service` | Stores encrypted files and avatars in Cloudinary, or on disk if Cloudinary is not set up |
+| `realtime-service` | Socket.IO: live messages, typing, online status, alerts |
+| `admin-service` | Admin panel data, collected from the other services |
+| `packages/shared` | Code all services use: auth, errors, event bus, HTTP client |
 
-# Install dependencies
+## Run it with Docker
+
+You need Docker Desktop, and Node.js 20.19 or newer for the first command.
+
+```bash
+npm run setup                # creates .env and client/.env with random secrets
+docker compose up --build
+```
+
+Open http://localhost:5173. MongoDB and Redis are included.
+
+No Node.js? Copy `.env.example` to `.env` yourself and replace every `change_me_...` value: at least 24 random characters, and the same value wherever the same name appears.
+
+## Run it without Docker for the services
+
+```bash
 npm install
-
-# Start the frontend development server
-npm start
+npm install --prefix client
+npm run setup
+npm run infra                # MongoDB and Redis in Docker, or use your own
+npm run dev                  # all seven services
+npm run client               # in a second terminal
 ```
-The frontend will run on `http://localhost:3000`
 
-### 3. Backend Setup
+To use MongoDB Atlas or your own MongoDB, set `MONGO_URI` in `.env`. For your own Redis (6.2 or newer), set `REDIS_URL`.
+
+Check that everything works: `npm run smoke`. It creates test users, so use it only on a development setup. It also uses up the login limit: wait 15 minutes before running it again.
+
+## Environment variables
+
+- `.env.example`: every backend setting, with explanations. This is the one you normally need.
+- `client/.env.example`: settings for the React app.
+- `services/*/.env.example`: only for deploying one service on its own.
+
+The admin panel is at http://localhost:5173/admin. The password is `ADMIN_SECRET_KEY` in `.env`.
+
+## Bring over data from the old Talksy
+
 ```bash
-# Navigate to server folder
-cd server
-
-# Install dependencies
-npm install
-
-# Setup environment variables
-# Rename .example.env to .env
-mv .example.env .env
+npm run migrate
 ```
 
-### 4. Environment Configuration
-Edit the `.env` file and add your credentials:
+This copies users, friend requests, chats and messages from the old `Chattu` database into the three new ones. It only reads the old database and can be run more than once. If the old database is on another server, set `OLD_MONGO_URI` first.
 
-```env
-MONGODB_URI=your_mongodb_connection_string
-CLOUDINARY_CLOUD_NAME=your_cloudinary_cloud_name
-CLOUDINARY_API_KEY=your_cloudinary_api_key
-CLOUDINARY_API_SECRET=your_cloudinary_api_secret
-JWT_SECRET=your_jwt_secret_key
-PORT=5000
-```
+Each user then opens **Account from the old Talksy?** on the login page once and chooses a new password. That creates their encryption keys. A new password is needed because the old one was known to the server.
 
-#### Getting Required Credentials
+Old messages stay readable and are marked as not end-to-end encrypted: the old app encrypted them all with one key that everybody had.
 
-**MongoDB URI:**
-1. Visit [MongoDB Atlas](https://www.mongodb.com/cloud/atlas/register)
-2. Create a free account
-3. Create a new cluster
-4. Get your connection string from the "Connect" button
+## How a message travels
 
-**Cloudinary Credentials:**
-1. Visit [Cloudinary](https://cloudinary.com/)
-2. Sign up for a free account
-3. Find your credentials in the dashboard
+1. The browser encrypts the message for each member and sends `NEW_MESSAGE` over the socket to `realtime-service`.
+2. `realtime-service` passes it to `message-service`, which asks `chat-service` for the members, checks that the message is encrypted for exactly these people, then saves it.
+3. `message-service` publishes `message.created` to Redis.
+4. `realtime-service` receives the event and sends it to every open tab of every member. Their browsers check the signature and decrypt it.
 
-### 5. Start the Backend Server
-```bash
-# Start the backend server
-npm start
-```
-The backend will run on `http://localhost:5000`
+Deleting a chat works the same way: `chat.deleted` makes `message-service` delete the messages, and `media.orphaned` makes `media-service` delete the files. If a service is down, it handles the events when it is back.
 
-## 🎮 Usage
+## Deploying
 
-1. Open your browser and navigate to `http://localhost:3000`
-2. Create a new account or log in with existing credentials
-3. Start chatting with other users in real-time
-4. Upload and share images
-5. See who's online and their status
+- Set `CLIENT_URL` and `PUBLIC_API_URL` to your real addresses, and `VITE_SERVER` when building the client.
+- HTTPS is required. Browsers only allow encryption on `https://` pages (and on localhost). With an `https://` address in `PUBLIC_API_URL`, cookies become HTTPS-only by themselves.
+- If the client and API are on different domains, set `COOKIE_SAMESITE=none`.
+- Set `TRUST_PROXY=1` behind a load balancer or a host such as Render, otherwise all users share one rate limit.
+- Expose only `api-gateway` and `client`. If services talk to each other over a public network, use `https://` service addresses.
+- Outside nginx (Vercel, Netlify), set the headers from `client/nginx.conf` there too.
+- Use Cloudinary, because most hosts delete local files on restart.
+- `realtime-service` can run as several copies. With more than one, the load balancer needs sticky sessions.
 
-## 📂 Project Structure
+## Security
 
-```
-Talksy/
-├── client/                 # React frontend
-│   ├── public/
-│   ├── src/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   ├── utils/
-│   │   └── App.js
-│   └── package.json
-├── server/                 # Node.js backend
-│   ├── controllers/
-│   ├── models/
-│   ├── routes/
-│   ├── middleware/
-│   ├── utils/
-│   ├── .example.env
-│   └── server.js
-└── README.md
-```
+**Encryption.** Every message has its own AES-256-GCM key, wrapped for each member (ECDH P-256, HKDF) and signed by the sender (ECDSA P-256). Files, their names and their types are encrypted the same way. The code is in `client/src/crypto` and uses the browser's Web Crypto.
 
-## Project Preview
+**Password.** It never leaves the browser. Argon2id turns it into two keys: one to log in, and one that opens the backup of the user's private keys. The server only gets the first.
 
-![Talksy Demo](https://github.com/user-attachments/assets/6eab4fd0-933f-4457-9aa7-a6586c6c099a)
+**Fake keys.** The app remembers each person's key and blocks messages if it ever changes. The lock button in a chat shows a code to compare with the other person. New group members must be confirmed before you can write.
 
-## 🤝 Contributing
+**Server.** Sessions can be ended at once and are stored hashed. Password attempts are limited per IP address and per account. Uploads are checked by content. In Docker, databases need a password and are not reachable from outside, and each service gets only the secrets it uses.
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+### What it does not protect
 
-1. Fork the project
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-## 👨‍💻 Author
-
-**Vishal** - [GitHub Profile](https://github.com/vishal4050)
+- **A forgotten password cannot be reset**, and the messages are lost with it. That is the price of nobody else being able to read them.
+- The server still sees who writes to whom and when, message sizes, names, group names and profile pictures.
+- The server delivers the web app itself. Someone who takes over the server could deliver a changed app that leaks messages. This is true for every encrypted chat that runs in a browser.
+- There is no forward secrecy: whoever gets a user's private keys can read that user's older messages too. Signal avoids this by not keeping the history on the server.
+- The encryption uses standard building blocks but has not been reviewed by an outside expert. Get a review before using it where lives or a lot of money depend on it.
