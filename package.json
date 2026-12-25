@@ -1,0 +1,34 @@
+{
+  "name": "talksy-microservices",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "services/*"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.js",
+    "infra": "docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d mongo redis",
+    "dev": "concurrently --kill-others-on-fail -c auto \"npm:dev:*\"",
+    "dev:gateway": "npm run dev -w services/api-gateway",
+    "dev:user": "npm run dev -w services/user-service",
+    "dev:chat": "npm run dev -w services/chat-service",
+    "dev:message": "npm run dev -w services/message-service",
+    "dev:media": "npm run dev -w services/media-service",
+    "dev:realtime": "npm run dev -w services/realtime-service",
+    "dev:admin": "npm run dev -w services/admin-service",
+    "client": "npm run dev --prefix client",
+    "smoke": "node scripts/smoke-test.js",
+    "migrate": "node scripts/migrate-from-monolith.js"
+  },
+  "devDependencies": {
+    "@talksy/shared": "*",
+    "concurrently": "^9.1.0",
+    "socket.io-client": "^4.8.0",
+    "hash-wasm": "^4.12.0"
+  }
+}
