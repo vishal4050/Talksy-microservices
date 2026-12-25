@@ -1,0 +1,394 @@
+// Runs the main features against a running Talksy: npm run smoke
+// It creates four throwaway users, so don't point it at production.
+// It uses up the login limit: wait 15 minutes, or empty Redis, to run it again.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+import { io } from "socket.io-client";
+// The same encryption code the browser runs.
+import { decryptFile, decryptMessage, encryptFile, encryptMessage, parseEnvelope } from "../client/src/crypto/envelope.js";
+import { createIdentity, deriveSecrets, rewrapBackup, unlockIdentity } from "../client/src/crypto/keys.js";
+import { fingerprintOf, securityCode } from "../client/src/crypto/trust.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+if (fs.existsSync(path.join(root, ".env"))) dotenv.config({ path: path.join(root, ".env") });
+
+const API = process.env.API_URL || "http://localhost:3000";
+const run = Date.now().toString(36);
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+let passed = 0;
+const test = async (name, fn) => {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok    ${name}`);
+  } catch (err) {
+    console.error(`  FAIL  ${name}\n        ${err.message}`);
+    process.exitCode = 1;
+  }
+};
+
+const call = async (method, url, { cookie, body, headers = {} } = {}) => {
+  const isForm = body instanceof FormData;
+  const res = await fetch(`${API}${url}`, {
+    method,
+    headers: {
+      ...(cookie ? { cookie } : {}),
+      ...(body && !isForm ? { "content-type": "application/json" } : {}),
+      ...headers,
+    },
+    body: isForm ? body : body && JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data, cookie: res.headers.getSetCookie()[0]?.split(";")[0] };
+};
+
+const expect = async (status, ...args) => {
+  const res = await call(...args);
+  assert.equal(res.status, status, `${args[0]} ${args[1]}: ${res.status} ${JSON.stringify(res.data)}`);
+  return res;
+};
+
+const PASSWORD = "correct horse battery";
+
+const signUpForm = async (name, username) => {
+  const { loginKey, backupKey } = await deriveSecrets(username, PASSWORD);
+  const { publicKeys, keyBackup } = await createIdentity(username, backupKey);
+  const form = new FormData();
+  Object.entries({
+    name, username, bio: "Smoke test", password: loginKey,
+    publicKeys: JSON.stringify(publicKeys), keyBackup: JSON.stringify(keyBackup),
+  }).forEach(([key, value]) => form.append(key, value));
+  form.append("avatar", new Blob([PNG], { type: "image/png" }), "avatar.png");
+  return { form, loginKey, backupKey };
+};
+
+const signUp = async (name) => {
+  const username = `${name.toLowerCase()}_${run}`;
+  const { form, loginKey, backupKey } = await signUpForm(`${name} ${run}`, username);
+  const { data, cookie } = await expect(201, "POST", "/api/v1/user/new", { body: form });
+  assert.ok(!data.user.password && !data.user.keyBackup, "secrets must not be in the profile");
+  return {
+    id: data.user._id, name: data.user.name, username, avatar: data.user.avatar.url, cookie,
+    loginKey, publicKeys: data.user.publicKeys,
+    identity: await unlockIdentity(data.keyBackup, backupKey, username),
+  };
+};
+
+const seal = (from, chatId, to, body) =>
+  encryptMessage({
+    identity: from.identity, chatId, senderId: from.id, body: { files: [], ...body },
+    recipients: [from, ...to].map(({ id, publicKeys }) => ({ _id: id, publicKeys })),
+  });
+
+const open = (by, message, chatId, from, changes = {}) =>
+  decryptMessage({
+    identity: by.identity, myId: by.id, chatId, senderId: from.id, senderKeys: from.publicKeys,
+    envelope: { ...parseEnvelope(message.content), ...changes },
+  });
+
+const connect = (user) =>
+  new Promise((resolve, reject) => {
+    const socket = io(API, { extraHeaders: { cookie: user.cookie }, forceNew: true });
+    socket.on("connect", () => resolve(socket));
+    socket.on("connect_error", reject);
+  });
+
+const next = (socket, event, matches = () => true) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      socket.off(event, listener);
+      reject(new Error(`no ${event} received`));
+    }, 5000);
+    const listener = (data) => {
+      if (!matches(data)) return;
+      clearTimeout(timer);
+      socket.off(event, listener);
+      resolve(data);
+    };
+    socket.on(event, listener);
+  });
+
+const befriend = async (from, to) => {
+  await expect(200, "PUT", "/api/v1/user/sendrequest", { cookie: from.cookie, body: { userId: to.id } });
+  const { data } = await expect(200, "GET", "/api/v1/user/notifications", { cookie: to.cookie });
+  const request = data.allRequests.find(({ sender }) => sender._id === from.id);
+  await expect(200, "PUT", "/api/v1/user/acceptrequest", {
+    cookie: to.cookie,
+    body: { requestId: request._id, accept: true },
+  });
+};
+
+console.log(`Testing ${API}\n`);
+const [asha, ben, chen, dara] = [
+  await signUp("Asha"), await signUp("Ben"), await signUp("Chen"), await signUp("Dara"),
+];
+const sockets = {};
+let direct, group;
+
+await test("login works, wrong password and query objects are refused", async () => {
+  const login = (body) => ({ body: { username: asha.username, password: asha.loginKey, ...body } });
+  await expect(200, "POST", "/api/v1/user/login", login());
+  await expect(401, "POST", "/api/v1/user/login", login({ password: ben.loginKey }));
+  await expect(400, "POST", "/api/v1/user/login", login({ username: { $ne: null } }));
+  // A real password must never be accepted, or people would get used to sending it.
+  await expect(400, "POST", "/api/v1/user/login", login({ password: PASSWORD }));
+});
+
+await test("a taken username and fake pictures are refused", async () => {
+  const { form } = await signUpForm("X", asha.username);
+  await expect(400, "POST", "/api/v1/user/new", { body: form });
+  const fake = await signUpForm("X", `x_${run}`);
+  fake.form.set("avatar", new Blob(["<svg onload=alert(1)>"], { type: "image/png" }), "a.png");
+  await expect(400, "POST", "/api/v1/user/new", { body: fake.form });
+});
+
+await test("private routes need a login, and headers can't fake one", async () => {
+  await expect(401, "GET", "/api/v1/user/me");
+  await expect(401, "GET", "/api/v1/chat/my", { headers: { "x-user-id": asha.id } });
+  const { data } = await expect(200, "GET", "/api/v1/user/me", {
+    cookie: asha.cookie, headers: { "x-user-id": ben.id },
+  });
+  assert.equal(data.user._id, asha.id);
+});
+
+await test("internal routes are not reachable from outside", async () => {
+  await expect(404, "GET", "/internal/users");
+  await expect(404, "GET", "/api/v1/user/internal/users", { cookie: asha.cookie });
+});
+
+await test("requests from other websites are refused", () =>
+  expect(403, "GET", "/api/v1/user/me", { cookie: asha.cookie, headers: { origin: "https://evil.example" } }));
+
+await test("the uploaded avatar can be opened", async () => {
+  assert.equal((await fetch(asha.avatar)).status, 200);
+});
+
+await test("sockets connect with a login and are refused without", async () => {
+  for (const user of [asha, ben, chen, dara]) sockets[user.id] = await connect(user);
+  await assert.rejects(connect({ cookie: "" }));
+});
+
+await test("search finds people, friend request arrives live, accepting creates a chat", async () => {
+  const found = await expect(200, "GET", `/api/v1/user/search?name=${encodeURIComponent(ben.name)}`, { cookie: asha.cookie });
+  assert.deepEqual(found.data.users.map((user) => user._id), [ben.id]);
+
+  const request = next(sockets[ben.id], "NEW_REQUEST");
+  const refetch = next(sockets[asha.id], "REFETCH_CHATS");
+  await befriend(asha, ben);
+  await Promise.all([request, refetch]);
+
+  const { data } = await expect(200, "GET", "/api/v1/chat/my", { cookie: asha.cookie });
+  direct = data.chats[0];
+  assert.equal(direct.name, ben.name);
+  await expect(400, "PUT", "/api/v1/user/sendrequest", { cookie: asha.cookie, body: { userId: ben.id } });
+});
+
+const send = async (from, to, text) =>
+  sockets[from.id].emitWithAck("NEW_MESSAGE", {
+    chatId: direct._id, message: await seal(from, direct._id, to, { text }),
+  });
+
+await test("messages arrive live, the server only has ciphertext, both sides can read", async () => {
+  const live = [next(sockets[ben.id], "NEW_MESSAGE"), next(sockets[asha.id], "NEW_MESSAGE"), next(sockets[ben.id], "NEW_MESSAGE_ALERT")];
+  assert.deepEqual(await send(asha, [ben], "hello secret"), { success: true });
+  const [received] = await Promise.all(live);
+
+  const { data } = await expect(200, "GET", `/api/v1/chat/message/${direct._id}?page=1`, { cookie: ben.cookie });
+  const [saved] = data.messages;
+  assert.equal(saved._id, received.message._id);
+  assert.ok(!JSON.stringify(data).includes("hello secret"));
+  assert.equal((await open(ben, saved, direct._id, asha)).text, "hello secret");
+  assert.equal((await open(asha, saved, direct._id, asha)).text, "hello secret");
+});
+
+await test("changed, moved or forged messages are rejected by the reader", async () => {
+  const content = await seal(asha, direct._id, [ben], { text: "original" });
+  const other = await seal(asha, direct._id, [ben], { text: "other" });
+  const message = { content };
+  await open(ben, message, direct._id, asha);
+  await assert.rejects(open(ben, message, direct._id, asha, { ct: parseEnvelope(other).ct }), "changed text");
+  await assert.rejects(open(ben, message, "another chat", asha), "moved to another chat");
+  await assert.rejects(open(ben, message, direct._id, chen), "shown as someone else's");
+  await assert.rejects(open(chen, message, direct._id, asha), "read by an outsider");
+  // Chen signs a message himself and claims to be Asha.
+  const forged = await seal({ ...asha, identity: chen.identity }, direct._id, [ben], { text: "forged" });
+  await assert.rejects(open(ben, { content: forged }, direct._id, asha), "forged");
+});
+
+await test("the server refuses plain text and wrong recipients", async () => {
+  const raw = (message) => sockets[asha.id].emitWithAck("NEW_MESSAGE", { chatId: direct._id, message });
+  assert.equal((await raw("plain text")).message, "Message is not encrypted");
+  assert.match((await send(asha, [ben, chen], "too many")).message, /Members changed/);
+  assert.match((await send(asha, [], "too few")).message, /Members changed/);
+});
+
+await test("both people see the same security code, others don't", async () => {
+  const [a, b, c] = await Promise.all([asha, ben, chen].map((user) => fingerprintOf(user.publicKeys)));
+  assert.equal(await securityCode(a, b), await securityCode(b, a));
+  assert.notEqual(await securityCode(a, b), await securityCode(a, c));
+  const { data } = await expect(200, "POST", "/api/v1/user/keys", { cookie: asha.cookie, body: { ids: [ben.id] } });
+  assert.deepEqual(data.keys[0].publicKeys, ben.publicKeys);
+});
+
+await test("a second tab of the same user also gets messages", async () => {
+  const tab = await connect(ben);
+  const both = Promise.all([next(tab, "NEW_MESSAGE"), next(sockets[ben.id], "NEW_MESSAGE")]);
+  await send(asha, [ben], "both tabs");
+  await both;
+  tab.disconnect();
+});
+
+await test("outsiders can't read, open, send to or delete a chat", async () => {
+  await expect(403, "GET", `/api/v1/chat/message/${direct._id}`, { cookie: chen.cookie });
+  await expect(403, "GET", `/api/v1/chat/${direct._id}`, { cookie: chen.cookie });
+  await expect(403, "DELETE", `/api/v1/chat/${direct._id}`, { cookie: chen.cookie });
+  const ack = await send(chen, [ben], "hi");
+  assert.equal(ack.success, false);
+});
+
+await test("typing and online status work", async () => {
+  const typing = next(sockets[ben.id], "START_TYPING");
+  sockets[asha.id].emit("START_TYPING", { chatId: direct._id });
+  assert.equal((await typing).chatId, direct._id);
+
+  const online = next(sockets[asha.id], "ONLINE_USERS");
+  sockets[asha.id].emit("GET_ONLINE_USERS");
+  assert.deepEqual(await online, [ben.id], "only contacts may be listed");
+
+  const offline = next(sockets[asha.id], "PRESENCE", ({ userId }) => userId === ben.id);
+  sockets[ben.id].disconnect();
+  assert.equal((await offline).online, false);
+  sockets[ben.id] = await connect(ben);
+});
+
+let fileUrl;
+await test("files are stored encrypted and only members can open them", async () => {
+  const files = await Promise.all([
+    encryptFile(new File([PNG], "photo.png", { type: "image/png" })),
+    encryptFile(new File(["some private notes"], "salary.txt", { type: "text/plain" })),
+  ]);
+  const form = new FormData();
+  form.append("chatId", direct._id);
+  form.append("content", await seal(asha, direct._id, [ben], { text: "", files: files.map(({ info }) => info) }));
+  files.forEach(({ blob }) => form.append("files", blob, "encrypted"));
+
+  const live = next(sockets[ben.id], "NEW_MESSAGE");
+  await expect(200, "POST", "/api/v1/chat/message", { cookie: asha.cookie, body: form });
+  const { message } = await live;
+  assert.ok(!JSON.stringify(message).includes("salary"), "file names must be encrypted");
+
+  const { files: infos } = await open(ben, message, direct._id, asha);
+  fileUrl = message.attachments[1].url;
+  const stored = await (await fetch(fileUrl)).arrayBuffer();
+  assert.ok(!Buffer.from(stored).includes("private notes"));
+  assert.equal(Buffer.from(await decryptFile(stored, infos[1])).toString(), "some private notes");
+  const damaged = new Uint8Array(stored);
+  damaged[3] ^= 1;
+  await assert.rejects(decryptFile(damaged, infos[1]));
+});
+
+await test("groups: create, rename, add, remove and leave", async () => {
+  await befriend(asha, chen);
+  await befriend(asha, dara);
+  await expect(403, "POST", "/api/v1/chat/new", { cookie: ben.cookie, body: { name: "Strangers", members: [chen.id, dara.id] } });
+  const welcome = next(sockets[ben.id], "ALERT");
+  await expect(201, "POST", "/api/v1/chat/new", { cookie: asha.cookie, body: { name: "Team", members: [ben.id, chen.id] } });
+  assert.match((await welcome).message, /Welcome to Team/);
+
+  const { data } = await expect(200, "GET", "/api/v1/chat/my/groups", { cookie: asha.cookie });
+  group = data.groups[0];
+
+  const free = await expect(200, "GET", `/api/v1/user/friends?chatId=${group._id}`, { cookie: asha.cookie });
+  assert.deepEqual(free.data.friends.map((friend) => friend._id), [dara.id]);
+
+  await expect(200, "PUT", `/api/v1/chat/${group._id}`, { cookie: asha.cookie, body: { name: "Team 2" } });
+  await expect(403, "PUT", `/api/v1/chat/${group._id}`, { cookie: ben.cookie, body: { name: "Mine" } });
+  await expect(200, "PUT", "/api/v1/chat/addmembers", { cookie: asha.cookie, body: { chatId: group._id, members: [dara.id] } });
+  await expect(200, "PUT", "/api/v1/chat/removemember", { cookie: asha.cookie, body: { chatId: group._id, userId: chen.id } });
+  await expect(400, "DELETE", `/api/v1/chat/leave/${group._id}`, { cookie: ben.cookie });
+  await expect(200, "PUT", "/api/v1/chat/addmembers", { cookie: asha.cookie, body: { chatId: group._id, members: [chen.id] } });
+  await expect(200, "DELETE", `/api/v1/chat/leave/${group._id}`, { cookie: asha.cookie });
+
+  const details = await expect(200, "GET", `/api/v1/chat/${group._id}?populate=true`, { cookie: ben.cookie });
+  assert.equal(details.data.chat.name, "Team 2");
+  assert.equal(details.data.chat.members.length, 3);
+  assert.notEqual(details.data.chat.creator, asha.id);
+});
+
+await test("admin panel data", async () => {
+  await expect(401, "GET", "/api/v1/admin/stats", { cookie: asha.cookie });
+  await expect(401, "POST", "/api/v1/admin/verify", { body: { secretKey: "wrong" } });
+  const { cookie } = await expect(200, "POST", "/api/v1/admin/verify", { body: { secretKey: process.env.ADMIN_SECRET_KEY } });
+  const { data } = await expect(200, "GET", "/api/v1/admin/stats", { cookie });
+  assert.ok(data.stats.usersCount >= 4 && data.stats.messagesCount >= 3);
+  assert.equal(data.stats.messagesChart.length, 7);
+  const users = await expect(200, "GET", "/api/v1/admin/users", { cookie });
+  assert.equal(users.data.users.find((user) => user._id === asha.id).friends, 3);
+  const chats = await expect(200, "GET", "/api/v1/admin/chats", { cookie });
+  assert.equal(chats.data.chats.find((chat) => chat._id === direct._id).totalMessages, 3);
+  const messages = await expect(200, "GET", "/api/v1/admin/messages", { cookie });
+  assert.ok(messages.data.messages.every((message) => !("content" in message)));
+  await expect(200, "POST", "/api/v1/admin/logout", { cookie });
+  await expect(401, "GET", "/api/v1/admin/stats", { cookie });
+});
+
+await test("deleting a chat also deletes its messages and files", async () => {
+  await expect(200, "DELETE", `/api/v1/chat/${direct._id}`, { cookie: asha.cookie });
+  await expect(404, "GET", `/api/v1/chat/message/${direct._id}`, { cookie: asha.cookie });
+  if (!fileUrl.startsWith(API)) return; // Cloudinary keeps a cached copy for a while
+  for (let i = 0; i < 20; i++) {
+    if ((await fetch(fileUrl, { cache: "no-store" })).status === 404) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("file still exists");
+});
+
+await test("changing the password keeps the keys and logs out other devices", async () => {
+  const other = await expect(200, "POST", "/api/v1/user/login", { body: { username: ben.username, password: ben.loginKey } });
+  const otherSocket = await connect({ cookie: other.cookie });
+  const kicked = new Promise((resolve) => otherSocket.on("disconnect", resolve));
+
+  const before = await deriveSecrets(ben.username, PASSWORD);
+  const after = await deriveSecrets(ben.username, "another long password");
+  await expect(401, "POST", "/api/v1/user/backup", { cookie: ben.cookie, body: { password: after.loginKey } });
+  const backup = await expect(200, "POST", "/api/v1/user/backup", { cookie: ben.cookie, body: { password: before.loginKey } });
+  await expect(200, "PUT", "/api/v1/user/password", {
+    cookie: ben.cookie,
+    body: {
+      password: before.loginKey, newPassword: after.loginKey,
+      keyBackup: await rewrapBackup(backup.data.keyBackup, before.backupKey, after.backupKey, ben.username),
+    },
+  });
+  await kicked;
+  await expect(401, "GET", "/api/v1/user/me", { cookie: other.cookie });
+  await expect(200, "GET", "/api/v1/user/me", { cookie: ben.cookie });
+  await expect(401, "POST", "/api/v1/user/login", { body: { username: ben.username, password: before.loginKey } });
+  const { data } = await expect(200, "POST", "/api/v1/user/login", { body: { username: ben.username, password: after.loginKey } });
+  const identity = await unlockIdentity(data.keyBackup, after.backupKey, ben.username);
+  assert.deepEqual(identity.publicKeys, ben.publicKeys);
+});
+
+await test("logout ends the session and the live connection at once", async () => {
+  const kicked = new Promise((resolve) => sockets[chen.id].on("disconnect", resolve));
+  await expect(200, "POST", "/api/v1/user/logout", { cookie: chen.cookie });
+  await kicked;
+  await expect(401, "GET", "/api/v1/user/me", { cookie: chen.cookie });
+});
+
+await test("guessing a password is stopped per account", async () => {
+  for (let i = 0; i < 25; i++) {
+    const { status } = await call("POST", "/api/v1/user/login", { body: { username: dara.username, password: ben.loginKey } });
+    if (status === 429) return;
+  }
+  throw new Error("never blocked");
+});
+
+Object.values(sockets).forEach((socket) => socket.disconnect());
+console.log(`\n${passed} checks passed${process.exitCode ? ", some failed" : ""}`);
