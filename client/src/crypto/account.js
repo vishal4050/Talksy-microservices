@@ -125,7 +125,7 @@ export const acceptMembers = (chatId, memberIds) =>
 // --------------------------------------------------------------- messages
 
 /** members: [{ _id, name }], including me. */
-export const encryptForChat = async (chatId, members, body) => {
+export const encryptForChat = async (chatId, members, body, mid) => {
   const keys = await loadPublicKeys(members.map(({ _id }) => _id));
   const without = members.filter(({ _id }) => !keys.get(_id));
   if (without.length)
@@ -139,7 +139,18 @@ export const encryptForChat = async (chatId, members, body) => {
     senderId: account.userId,
     recipients: members.map(({ _id }) => ({ _id, publicKeys: keys.get(_id) })),
     body,
+    mid,
   });
+};
+
+/**
+ * Replaces the text of my own message. It is encrypted for the people who could
+ * read the original and are still members, so an edit shows it to nobody new.
+ */
+export const encryptEdit = (chatId, members, message, body) => {
+  const { mid, keys } = parseEnvelope(message.content);
+  const readers = members.filter(({ _id }) => Object.hasOwn(keys, _id));
+  return encryptForChat(chatId, readers, { ...body, edited: true }, mid);
 };
 
 const isWebUrl = (url) => /^https?:\/\//i.test(url);
@@ -179,6 +190,7 @@ export const readMessage = async (message, chatId, { live = false } = {}) => {
       mid: envelope.mid,
       text: typeof body.text === "string" ? body.text : "",
       files: Array.isArray(body.files) ? body.files : [],
+      edited: body.edited === true,
     };
   } catch (error) {
     if (error instanceof NotForMeError)

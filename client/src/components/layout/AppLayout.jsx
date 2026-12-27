@@ -123,7 +123,7 @@ const AppLayout = () => {
             minWidth: 0,
           }}
         >
-          <Outlet context={{ user, onlineUsers }} />
+          <Outlet context={{ user, onlineUsers, openMenu }} />
         </Box>
       </Box>
 

@@ -83,6 +83,16 @@ const api = createApi({
       }),
     }),
 
+    // No tags: the change comes back over the socket, like a new message.
+    editMessage: builder.mutation({
+      query: ({ messageId, content }) => ({
+        url: `chat/message/${messageId}`,
+        method: "PUT",
+        credentials: "include",
+        body: { content },
+      }),
+    }),
+
     availableFriends: builder.query({
       query: (chatId) => {
         let url = `user/friends`;
@@ -167,6 +177,7 @@ export const {
   useGetMessagesQuery,
   useLazyGetMessagesQuery,
   useSendAttachmentsMutation,
+  useEditMessageMutation,
   useAvailableFriendsQuery,
   useNewGroupMutation,
   useRenameGroupMutation,

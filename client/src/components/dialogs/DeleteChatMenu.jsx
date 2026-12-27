@@ -10,7 +10,7 @@ import { useAsyncMutation } from "../../hooks/hook";
 import { useDeleteChatMutation, useLeaveGroupMutation } from "../../redux/api/api";
 import ConfirmDialog from "./ConfirmDialog";
 
-/** The options of one chat in the sidebar. menu: { open, anchor, chat }. */
+/** The options of one chat, in the sidebar and in the chat itself. menu: { open, anchor, chat }. */
 const DeleteChatMenu = ({ menu, onClose, openChatId }) => {
   const navigate = useNavigate();
   const [confirming, setConfirming] = useState(null);
@@ -63,7 +63,7 @@ const DeleteChatMenu = ({ menu, onClose, openChatId }) => {
           text={
             confirming.groupChat
               ? "You will no longer get messages from this group."
-              : `All messages with ${confirming.name} are deleted for both of you.`
+              : `All messages with ${confirming.name} are deleted for both of you. To chat again, one of you has to send a new friend request.`
           }
           action={confirming.groupChat ? "Leave group" : "Delete chat"}
           onConfirm={confirmHandler}

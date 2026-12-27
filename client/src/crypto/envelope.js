@@ -62,9 +62,11 @@ const wrappingKey = async (privateKey, publicKeys, context, recipientId, usage) 
 /**
  * recipients: [{ _id, publicKeys }], including the sender.
  * body: { text, files }. Returns the string that is sent to the server.
+ * mid: only for an edit, the ID of the message it replaces.
  */
-export const encryptMessage = async ({ identity, chatId, senderId, recipients, body }) => {
-  const mid = toBase64(randomBytes(16));
+export const encryptMessage = async ({
+  identity, chatId, senderId, recipients, body, mid = toBase64(randomBytes(16)),
+}) => {
   const iv = randomBytes(12);
   const messageKey = randomBytes(32);
   const context = contextOf(chatId, senderId, mid);

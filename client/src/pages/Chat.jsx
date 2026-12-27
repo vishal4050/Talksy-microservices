@@ -18,13 +18,16 @@ import {
 import moment from "moment";
 import {
   AttachFile as AttachFileIcon,
+  Close as CloseIcon,
   KeyboardBackspace as BackIcon,
   Info as InfoIcon,
   Lock as LockIcon,
+  MoreVert as MoreIcon,
   Send as SendIcon,
 } from "@mui/icons-material";
 import { InputBox } from "../components/styles/StyledComponents";
 import FileMenu from "../components/dialogs/FileMenu";
+import FilePreviewDialog from "../components/dialogs/FilePreviewDialog";
 import SecurityDialog from "../components/dialogs/SecurityDialog";
 import AvatarCard from "../components/shared/AvatarCard";
 import EmptyState from "../components/shared/EmptyState";
@@ -32,12 +35,14 @@ import MessageComponent from "../components/shared/MessageComponent";
 import { getSocket } from "../socket";
 import {
   ALERT,
+  MESSAGE_EDITED,
   NEW_MESSAGE,
   START_TYPING,
   STOP_TYPING,
 } from "../constants/events";
 import {
   useChatDetailsQuery,
+  useEditMessageMutation,
   useGetMessagesQuery,
   useLazyGetMessagesQuery,
   useSendAttachmentsMutation,
@@ -50,25 +55,29 @@ import { setIsFileMenu } from "../redux/reducers/misc";
 import { removeNewMessagesAlert } from "../redux/reducers/chat";
 import { TypingLoader } from "../components/layout/Loaders";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
-import { acceptMembers, encryptForChat, findNewMembers } from "../crypto/account";
+import { acceptMembers, encryptEdit, encryptForChat, findNewMembers } from "../crypto/account";
 import { encryptFile } from "../crypto/envelope";
 import { useDecryptedMessages } from "../hooks/useDecryptedMessages";
 
 const MAX_TEXT = 4000;
 const MAX_FILE_MB = 5;
 
-const Chat = ({ chatId, user, onlineUsers }) => {
+const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
   const socket = getSocket();
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
   const containerRef = useRef(null);
   const bottomRef = useRef(null);
+  const inputRef = useRef(null);
 
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
   const [page, setPage] = useState(1);
   const [fileMenuAnchor, setFileMenuAnchor] = useState(null);
+  const [pickedFiles, setPickedFiles] = useState(null);
+  const [edits, setEdits] = useState({}); // message ID -> its newest content
+  const [editing, setEditing] = useState(null); // { message, body, draft }
 
   const [IamTyping, setIamTyping] = useState(false);
   const [userTyping, setUserTyping] = useState(false);
@@ -79,6 +88,7 @@ const Chat = ({ chatId, user, onlineUsers }) => {
     { skip: !chatId, refetchOnMountOrArgChange: true }
   );
   const [sendAttachments] = useSendAttachmentsMutation();
+  const [editMessage] = useEditMessageMutation();
   const oldMessagesChunk = useGetMessagesQuery({ chatId, page });
   const [loadMessages] = useLazyGetMessagesQuery();
 
@@ -126,10 +136,15 @@ const Chat = ({ chatId, user, onlineUsers }) => {
     setNewMembers([]);
   };
 
-  const encrypt = async (body) => {
-    // Sent before the chat finished loading: wait for its members.
+  // Used before the chat finished loading: waits for its members.
+  const loadChat = async () => {
     const current = chat ?? (await chatDetails.refetch().unwrap()).chat;
     if (current._id !== chatId) throw new Error("Please try again");
+    return current;
+  };
+
+  const encrypt = async (body) => {
+    const current = await loadChat();
 
     // Checked again here, the list may have changed a moment ago.
     const ids = current.members.map(({ _id }) => _id);
@@ -146,6 +161,7 @@ const Chat = ({ chatId, user, onlineUsers }) => {
 
   const messageOnChange = (e) => {
     setMessage(e.target.value);
+    if (editing) return;
     if (!IamTyping) {
       socket.emit(START_TYPING, { chatId });
       setIamTyping(true);
@@ -159,10 +175,54 @@ const Chat = ({ chatId, user, onlineUsers }) => {
     setFileMenuAnchor(e.currentTarget);
   };
 
+  const startEdit = useCallback((original, body) => {
+    // What was being written comes back after the edit.
+    setEditing((prev) => ({
+      message: original,
+      body,
+      draft: prev ? prev.draft : inputRef.current.value,
+    }));
+    setMessage(body.text);
+    inputRef.current.focus();
+  }, []);
+
+  const stopEdit = () => {
+    setMessage(editing.draft);
+    setEditing(null);
+  };
+
+  const submitEdit = async (text) => {
+    const { message: original, body } = editing;
+    if (text === body.text) return stopEdit();
+
+    setIsSending(true);
+    try {
+      const content = await encryptEdit(chatId, (await loadChat()).members, original, {
+        text,
+        files: body.files,
+      });
+      const { error } = await editMessage({ messageId: original._id, content });
+      if (error) {
+        chatDetails.refetch(); // the members may have changed
+        throw new Error(error.data?.message || "Message not edited");
+      }
+      setEdits((prev) => ({ ...prev, [original._id]: content }));
+      stopEdit();
+    } catch (error) {
+      toast.error(error.message || "Message not edited");
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  // A picture may lose its caption, but a text can't become empty.
+  const canSubmit = Boolean(message.trim() || editing?.body.files.length);
+
   const submitHandler = async (e) => {
     e.preventDefault();
     const text = message.trim();
-    if (!text || isSending) return;
+    if (!canSubmit || isSending) return;
+    if (editing) return submitEdit(text);
 
     setIsSending(true);
     try {
@@ -184,16 +244,13 @@ const Chat = ({ chatId, user, onlineUsers }) => {
     }
   };
 
-  const sendFiles = async (files) => {
-    if (files.some((file) => file.size > MAX_FILE_MB * 1024 * 1024))
-      throw new Error(`Files can be up to ${MAX_FILE_MB} MB`);
-
+  const sendFiles = async (files, text) => {
     const encrypted = await Promise.all(files.map(encryptFile));
     const form = new FormData();
     form.append("chatId", chatId);
     form.append(
       "content",
-      await encrypt({ text: "", files: encrypted.map(({ info }) => info) })
+      await encrypt({ text, files: encrypted.map(({ info }) => info) })
     );
     encrypted.forEach(({ blob }) => form.append("files", blob, "encrypted"));
 
@@ -218,6 +275,14 @@ const Chat = ({ chatId, user, onlineUsers }) => {
 
       setMessages((prev) => [...prev, { ...data.message, live: true }]);
       setUserTyping(false);
+    },
+    [chatId]
+  );
+
+  const editedListener = useCallback(
+    (data) => {
+      if (data.chatId !== chatId) return;
+      setEdits((prev) => ({ ...prev, [data.messageId]: data.content }));
     },
     [chatId]
   );
@@ -258,13 +323,19 @@ const Chat = ({ chatId, user, onlineUsers }) => {
   // messages that are already on the page are dropped by useDecryptedMessages.
   const reconnectListener = useCallback(async () => {
     const { data } = await loadMessages({ chatId, page: 1, catchUp: true });
-    if (data) setMessages((prev) => [...prev, ...data.messages]);
+    if (!data) return;
+    setMessages((prev) => [...prev, ...data.messages]);
+    setEdits((prev) => ({
+      ...prev,
+      ...Object.fromEntries(data.messages.map(({ _id, content }) => [_id, content])),
+    }));
   }, [chatId, loadMessages]);
 
   const eventHandler = {
     connect: reconnectListener,
     [ALERT]: alertListener,
     [NEW_MESSAGE]: newMessagesListener,
+    [MESSAGE_EDITED]: editedListener,
     [START_TYPING]: startTypingListener,
     [STOP_TYPING]: stopTypingListener,
   };
@@ -273,16 +344,21 @@ const Chat = ({ chatId, user, onlineUsers }) => {
   useErrors(errors);
 
   const rawMessages = useMemo(
-    () => [...(oldMessages || []), ...messages],
-    [oldMessages, messages]
+    () =>
+      [...(oldMessages || []), ...messages].map((item) =>
+        Object.hasOwn(edits, item._id) ? { ...item, content: edits[item._id] } : item
+      ),
+    [oldMessages, messages, edits]
   );
   const allMessages = useDecryptedMessages(rawMessages, chatId);
 
-  // Stay at the newest message, unless older pages are being read.
+  // Stay at the newest message, unless older pages are being read. Decrypting
+  // changes the height, so that counts too. An edit further up does not.
+  const readyCount = allMessages.filter(({ body }) => !body.isPending).length;
   useEffect(() => {
     if (page === 1) bottomRef.current?.scrollIntoView({ block: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allMessages]);
+  }, [allMessages.length, readyCount]);
 
   const isOnline = others.some(({ _id }) => onlineUsers.includes(_id));
   const title = chat && (chat.groupChat ? chat.name : others[0]?.name);
@@ -352,6 +428,12 @@ const Chat = ({ chatId, user, onlineUsers }) => {
                 </IconButton>
               </Tooltip>
             )}
+            <IconButton
+              aria-label="Chat options"
+              onClick={(e) => openMenu(e, { _id: chatId, name: title, groupChat: chat.groupChat })}
+            >
+              <MoreIcon />
+            </IconButton>
           </>
         ) : (
           <Skeleton width="10rem" height={32} />
@@ -391,6 +473,7 @@ const Chat = ({ chatId, user, onlineUsers }) => {
                 message={message}
                 body={body}
                 user={user}
+                onEdit={startEdit}
                 showSender={
                   chat?.groupChat && (isNewDay || previous.sender._id !== message.sender._id)
                 }
@@ -417,6 +500,31 @@ const Chat = ({ chatId, user, onlineUsers }) => {
         <div ref={bottomRef} />
       </Stack>
 
+      {editing && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          px={2}
+          py={0.5}
+          bgcolor="background.paper"
+          borderTop={1}
+          borderColor="divider"
+        >
+          <Box flex={1} minWidth={0}>
+            <Typography variant="body2" color="primary" fontWeight={600}>
+              Edit message
+            </Typography>
+            <Typography variant="body2" color="text.secondary" noWrap>
+              {editing.body.text}
+            </Typography>
+          </Box>
+          <IconButton aria-label="Cancel edit" disabled={isSending} onClick={stopEdit}>
+            <CloseIcon />
+          </IconButton>
+        </Stack>
+      )}
+
       <Stack
         component="form"
         onSubmit={submitHandler}
@@ -429,13 +537,22 @@ const Chat = ({ chatId, user, onlineUsers }) => {
         borderColor="divider"
       >
         <Tooltip title="Send files">
-          <IconButton onClick={handleFileOpen} aria-label="Send files">
-            <AttachFileIcon />
-          </IconButton>
+          {/* A disabled button shows no tooltip, the span does. */}
+          <span>
+            <IconButton
+              onClick={handleFileOpen}
+              aria-label="Send files"
+              disabled={Boolean(editing)}
+            >
+              <AttachFileIcon />
+            </IconButton>
+          </span>
         </Tooltip>
 
         <InputBox
+          ref={inputRef}
           autoFocus
+          onKeyDown={(e) => e.key === "Escape" && editing && stopEdit()}
           placeholder="Write a message"
           aria-label="Message"
           maxLength={MAX_TEXT}
@@ -445,8 +562,8 @@ const Chat = ({ chatId, user, onlineUsers }) => {
 
         <IconButton
           type="submit"
-          aria-label="Send"
-          disabled={isSending || !message.trim()}
+          aria-label={editing ? "Save edit" : "Send"}
+          disabled={isSending || !canSubmit}
           sx={{
             bgcolor: "primary.main",
             color: "white",
@@ -458,7 +575,17 @@ const Chat = ({ chatId, user, onlineUsers }) => {
         </IconButton>
       </Stack>
 
-      <FileMenu anchorE1={fileMenuAnchor} onSend={sendFiles} />
+      <FileMenu anchorE1={fileMenuAnchor} onPick={setPickedFiles} />
+
+      {pickedFiles && (
+        <FilePreviewDialog
+          files={pickedFiles}
+          maxMb={MAX_FILE_MB}
+          maxText={MAX_TEXT}
+          onSend={sendFiles}
+          onClose={() => setPickedFiles(null)}
+        />
+      )}
 
       {isSecurityOpen && (
         <SecurityDialog members={others} onClose={() => setIsSecurityOpen(false)} />
