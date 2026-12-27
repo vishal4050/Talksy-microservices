@@ -1,10 +1,18 @@
-export const orange = "#ea7095";
-export const orangeLight = "rgba(248, 112, 112,0.2)";
+// Talksy's palette. theme.js hands it to MUI; charts and admin pages use it directly.
+export const raspberry = "#c2255c";
+export const raspberryDark = "#9c1b49";
+export const raspberryTint = "#fbe9ef";
+export const ink = "#2a1a2b";
+export const muted = "#6f5f6c";
+export const line = "#eadfe5";
+export const ground = "#f8f4f6";
+export const onlineGreen = "#2f9e5b";
 
-export const grayColor = "rgba(240,240,240,1)";
-export const lightBlue = "#2694ab";
-export const matBlack = "#1c1c1c";
-export const bgGradient = "linear-gradient(rgb(214 225 209), rgb(240 150 100))";
+export const orange = raspberry;
+export const orangeLight = "rgba(194,37,92,0.18)";
+export const grayColor = ground;
+export const matBlack = ink;
+export const bgGradient = `linear-gradient(150deg, ${ink}, #6d1f45 60%, ${raspberry})`;
 
-export const purple = "rgba(75,12,192,1)";
-export const purpleLight = "rgba(75,12,192,0.2)";
+export const purple = "#5b3a8c";
+export const purpleLight = "rgba(91,58,140,0.2)";
