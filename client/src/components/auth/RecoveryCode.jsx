@@ -20,8 +20,8 @@ const RecoveryCode = ({ code, onDone }) => {
     <Stack spacing={2}>
       <Typography variant="h6">Save your recovery code</Typography>
       <Typography color="text.secondary">
-        If you forget your password, this code is the only way back to your account and
-        messages. It is shown only now. Keep it somewhere safe, and never share it.
+        If you forget your password, this code is the only way to keep your old messages.
+        It is shown only now. Keep it somewhere safe, and never share it.
       </Typography>
       <Paper variant="outlined" sx={{ p: 2, bgcolor: "background.default" }}>
         <Typography

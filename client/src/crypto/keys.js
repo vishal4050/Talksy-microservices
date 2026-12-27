@@ -13,7 +13,14 @@ export const MIN_PASSWORD = 10;
 const ECDH = { name: "ECDH", namedCurve: "P-256" };
 const ECDSA = { name: "ECDSA", namedCurve: "P-256" };
 
-/** The salt comes from the username, so the server cannot weaken it. */
+/**
+ * The name of a new account. It is random: people log in with their email or
+ * phone number, and this only has to be different for everyone.
+ */
+export const createUsername = () =>
+  `u${Array.from(randomBytes(12), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+
+/** The salt comes from the username, which is different for every account. */
 export const deriveSecrets = async (username, password) => {
   const master = await argon2id({
     password: password.normalize("NFKC"),

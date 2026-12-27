@@ -3,13 +3,32 @@ import React from "react";
 import { useDispatch } from "react-redux";
 import { useOutletContext } from "react-router-dom";
 import EmptyState from "../components/shared/EmptyState";
-import { setIsNewGroup, setIsRecovery, setIsSearch } from "../redux/reducers/misc";
+import {
+  setIsContact,
+  setIsNewGroup,
+  setIsRecovery,
+  setIsSearch,
+} from "../redux/reducers/misc";
 
 const Home = () => {
   const dispatch = useDispatch();
   const { user } = useOutletContext();
   return (
     <Stack bgcolor="background.default" height="100%">
+      {!user.email && (
+        <Alert
+          severity="warning"
+          sx={{ m: 2, mb: 0 }}
+          action={
+            <Button color="inherit" onClick={() => dispatch(setIsContact(true))}>
+              Add
+            </Button>
+          }
+        >
+          Add your email and phone number to log in with them and to reset a forgotten
+          password.
+        </Alert>
+      )}
       {!user.recoverySetAt && (
         <Alert
           severity="warning"
@@ -20,7 +39,8 @@ const Home = () => {
             </Button>
           }
         >
-          You have no recovery code. Without one, a forgotten password can’t be reset.
+          You have no recovery code. Without one, a forgotten password means losing your old
+          messages.
         </Alert>
       )}
       <Box flex={1} minHeight={0}>
