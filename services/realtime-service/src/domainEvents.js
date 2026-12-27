@@ -59,6 +59,17 @@ export const createDomainHandlers = (io, members) => {
 
     [DOMAIN.MESSAGE_EDITED]: ({ chatId, members, messageId, content }) =>
       send(members, SOCKET.MESSAGE_EDITED, { chatId, messageId, content }),
+
+    [DOMAIN.MESSAGE_DELETED]: ({ chatId, members, messageId, deletedAt }) =>
+      send(members, SOCKET.MESSAGE_DELETED, { chatId, messageId, deletedAt }),
+
+    // Deleted for one person only: tells their other tabs and devices.
+    [DOMAIN.MESSAGE_HIDDEN]: ({ chatId, userId, messageId }) =>
+      send([userId], SOCKET.MESSAGE_HIDDEN, { chatId, messageId }),
+
+    // Friends must stop encrypting with the old key at once.
+    [DOMAIN.KEYS_CHANGED]: async ({ userId }) =>
+      send(await members.contacts(userId), SOCKET.KEYS_CHANGED, { userId }),
   };
 
   return {
@@ -70,7 +81,7 @@ export const createDomainHandlers = (io, members) => {
       type,
       async (data, { publishedAt }) => {
         if (type.startsWith("chat.")) await members.forget(data.chatId);
-        if (Date.now() - publishedAt <= MAX_AGE_MS) handler(data);
+        if (Date.now() - publishedAt <= MAX_AGE_MS) await handler(data);
       },
     ])),
   };

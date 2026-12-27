@@ -14,11 +14,13 @@ import { bus, logger } from "./clients.js";
 import { MAX_ENVELOPE } from "./envelope.js";
 import {
   createMessage,
+  deleteMessage,
   editMessage,
   getAllMessages,
   getCountsByChat,
   getMessageStats,
   getMessages,
+  hideMessage,
   onChatDeleted,
   sendAttachments,
 } from "./controllers.js";
@@ -48,11 +50,10 @@ const chatId = () => body("chatId", "Invalid Chat ID").isMongoId();
 const message = express.Router();
 message.use(isAuthenticated);
 message.post("/", attachments, validate(chatId(), envelope()), sendAttachments);
-message.put(
-  "/:id",
-  validate(param("id", "Invalid Message ID").isMongoId(), envelope()),
-  editMessage
-);
+const messageId = () => param("id", "Invalid Message ID").isMongoId();
+message.put("/:id", validate(messageId(), envelope()), editMessage);
+message.put("/:id/hide", validate(messageId()), hideMessage);
+message.delete("/:id", validate(messageId()), deleteMessage);
 message.get("/:id", validate(param("id", "Invalid Chat ID").isMongoId()), getMessages);
 
 app.use("/api/v1/chat/message", message);

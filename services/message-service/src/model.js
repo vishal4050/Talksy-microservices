@@ -14,6 +14,10 @@ const schema = new mongoose.Schema(
     ],
     sender: { type: ObjectId, required: true },
     chat: { type: ObjectId, required: true },
+    // Deleted for everyone: content and files are gone, a note stays.
+    deletedAt: Date,
+    // People who deleted it only for themselves.
+    hiddenFor: { type: [ObjectId], default: undefined },
   },
   { timestamps: true }
 );

@@ -5,8 +5,9 @@ import { Message } from "./model.js";
 
 const PER_PAGE = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Same as client/src/constants/config.js
+// The same times as WhatsApp, and as in client/src/constants/config.js
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
+const DELETE_WINDOW_MS = 60 * 60 * 60 * 1000; // two and a half days
 
 // Saves the message, then announces it. realtime-service delivers it.
 const saveMessage = async ({ chat, senderId, content, attachments = [] }) => {
@@ -63,20 +64,64 @@ export const sendAttachments = TryCatch(async (req, res, next) => {
   }
 });
 
+const findMessage = async (req) => {
+  const message = await Message.findById(req.params.id);
+  if (!message) throw new ErrorHandler("Message not found", 404);
+  return { message, chat: await getChatForMember(message.chat, req.user) };
+};
+
+/** For everyone: the text and files are removed, and only a note stays. */
+export const deleteMessage = TryCatch(async (req, res, next) => {
+  const { message, chat } = await findMessage(req);
+  if (message.sender.toString() !== req.user)
+    return next(new ErrorHandler("You can only delete your own messages for everyone", 403));
+  if (Date.now() - message.createdAt.getTime() > DELETE_WINDOW_MS)
+    return next(new ErrorHandler("This message is too old to delete it for everyone", 403));
+
+  const deletedAt = message.deletedAt ?? new Date();
+  await Message.updateOne(
+    { _id: message._id }, { content: "", attachments: [], deletedAt }
+  );
+
+  const publicIds = message.attachments.map((file) => file.public_id);
+  if (publicIds.length) await bus.publish(DOMAIN.MEDIA_ORPHANED, { publicIds });
+  await bus.publish(DOMAIN.MESSAGE_DELETED, {
+    chatId: message.chat,
+    members: chat.members,
+    messageId: message._id,
+    deletedAt,
+  });
+  res.json({ success: true, message: "Message deleted" });
+});
+
+/** For me: everybody else still sees it. */
+export const hideMessage = TryCatch(async (req, res) => {
+  const { message } = await findMessage(req);
+  await Message.updateOne({ _id: message._id }, { $addToSet: { hiddenFor: req.user } });
+  await bus.publish(DOMAIN.MESSAGE_HIDDEN, {
+    chatId: message.chat,
+    userId: req.user,
+    messageId: message._id,
+  });
+  res.json({ success: true, message: "Message deleted for you" });
+});
+
 export const editMessage = TryCatch(async (req, res, next) => {
   const { content } = req.body;
-  const message = await Message.findById(req.params.id);
-  if (!message) return next(new ErrorHandler("Message not found", 404));
-
-  const chat = await getChatForMember(message.chat, req.user);
+  const { message, chat } = await findMessage(req);
   if (message.sender.toString() !== req.user)
     return next(new ErrorHandler("You can only edit your own messages", 403));
   if (Date.now() - message.createdAt.getTime() > EDIT_WINDOW_MS)
     return next(new ErrorHandler("Messages can only be edited for 15 minutes", 403));
   assertEdit(content, message.content, chat);
 
-  message.content = content;
-  await message.save();
+  // Only if it was not changed or deleted in the meantime.
+  const { modifiedCount } = await Message.updateOne(
+    { _id: message._id, content: message.content },
+    { content }
+  );
+  if (!modifiedCount)
+    return next(new ErrorHandler("The message has changed, please try again", 409));
 
   await bus.publish(DOMAIN.MESSAGE_EDITED, {
     chatId: message.chat,
@@ -100,11 +145,16 @@ export const getMessages = TryCatch(async (req, res) => {
       .lean(),
     Message.countDocuments({ chat }),
   ]);
-  const findUser = await loadUsers(messages.map(({ sender }) => sender));
+  // Removed after counting pages, so hiding a message does not move the others
+  // to a different page while someone is scrolling.
+  const visible = messages.filter(
+    ({ hiddenFor = [] }) => !hiddenFor.some((id) => id.toString() === req.user)
+  );
+  const findUser = await loadUsers(visible.map(({ sender }) => sender));
 
   res.json({
     success: true,
-    messages: messages.reverse().map((message) => {
+    messages: visible.reverse().map(({ hiddenFor, ...message }) => {
       const { _id, name } = findUser(message.sender);
       return { ...message, sender: { _id, name } };
     }),
