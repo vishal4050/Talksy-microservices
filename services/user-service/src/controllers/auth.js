@@ -2,7 +2,7 @@ import { DOMAIN, ErrorHandler, TryCatch } from "@talksy/shared";
 import bcrypt from "bcryptjs";
 import { bus, mediaService, sessions } from "../clients.js";
 import { User } from "../models/user.js";
-import { checkContact } from "./account.js";
+import { assertUsernameFree, checkContact } from "./account.js";
 
 const WRONG_LOGIN = "Wrong account or password";
 const MAX_FAILURES = 20;
@@ -49,8 +49,12 @@ export const checkPassword = async (filter, password, { upgraded = true } = {}) 
   });
 };
 
-const checkRecoveryKey = async ({ username, recoveryKey }) => {
-  const filter = { username };
+const byLoginId = (loginId) => ({
+  $or: [{ loginId }, { loginId: { $exists: false }, username: loginId }],
+});
+
+const checkRecoveryKey = async ({ loginId, recoveryKey }) => {
+  const filter = byLoginId(loginId);
   const user = await User.findOne(filter).select("+recovery");
   return checkSecret({
     kind: "recovery",
@@ -60,7 +64,7 @@ const checkRecoveryKey = async ({ username, recoveryKey }) => {
     hashed: user?.recovery?.key,
     // The same answer for a wrong name, a wrong code and an account without one.
     isAllowed: Boolean(user?.recovery?.key),
-    message: "Invalid username or recovery code",
+    message: "Wrong account or recovery code",
   });
 };
 
@@ -71,13 +75,12 @@ export const sendSession = async (res, user, code, message) => {
 };
 
 export const newUser = TryCatch(async (req, res, next) => {
-  const { name, username, password, bio, publicKeys, keyBackup } = req.body;
+  const { name, username, loginId, password, bio, publicKeys, keyBackup } = req.body;
 
   if (!req.file) return next(new ErrorHandler("Please Upload Avatar", 400));
 
   // Checked before the upload so a taken username doesn't cost a file.
-  if (await User.exists({ username }))
-    return next(new ErrorHandler("Username is already taken", 400));
+  await assertUsernameFree(username);
   const { contact, done } = await checkContact(req.body);
 
   const form = new FormData();
@@ -89,6 +92,7 @@ export const newUser = TryCatch(async (req, res, next) => {
       name,
       bio,
       username,
+      loginId,
       ...contact,
       password: await hash(password),
       keyVersion: 2,
@@ -105,8 +109,8 @@ export const newUser = TryCatch(async (req, res, next) => {
 });
 
 export const login = TryCatch(async (req, res) => {
-  const { username, password } = req.body;
-  const user = await checkPassword({ username }, password);
+  const { loginId, password } = req.body;
+  const user = await checkPassword(byLoginId(loginId), password);
   await sendSession(res, user, 200, `Welcome Back, ${user.name}`);
 });
 

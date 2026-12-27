@@ -4,7 +4,7 @@ import { ErrorHandler, env, envList, isProduction } from "@talksy/shared";
 import nodemailer from "nodemailer";
 import { logger } from "./clients.js";
 
-const smtpHost = env("SMTP_HOST", "");
+const smtpHost = env("SMTP_HOST", "").trim();
 const smtpPort = Number(env("SMTP_PORT", "587"));
 const smtpUser = env("SMTP_USER", "");
 const transport =
@@ -17,6 +17,24 @@ const transport =
     auth: smtpUser ? { user: smtpUser, pass: env("SMTP_PASSWORD") } : undefined,
     connectionTimeout: 10_000,
   });
+/** False in development without a mail server: emails are only printed. */
+export const canMail = Boolean(transport);
+const NO_MAIL = "Email is not set up: fill in SMTP_HOST, SMTP_USER and SMTP_PASSWORD in .env";
+
+if (transport)
+  transport.verify().then(
+    () => logger.info(`Email works, using ${smtpHost}`),
+    (error) => logger.error(`Email does NOT work, check SMTP_... in .env: ${error.message}`)
+  );
+else logger.info(`${NO_MAIL}. Until then, codes are printed here.`);
+
+/** For the routes that send codes: a clear answer instead of a missing email. */
+export const assertMail = () => {
+  if (canMail || !isProduction) return;
+  logger.error(NO_MAIL);
+  throw new ErrorHandler("Emails can't be sent right now", 503);
+};
+
 const from = env("MAIL_FROM", smtpUser || "talksy@localhost");
 
 const twilio = {
@@ -31,13 +49,15 @@ const clientUrl = envList("CLIENT_URL", "http://localhost:5173")[0];
 
 const sendMail = async (to, subject, text) => {
   if (transport) {
-    await transport.sendMail({ from: { name: "Talksy", address: from }, to, subject, text });
+    try {
+      await transport.sendMail({ from: { name: "Talksy", address: from }, to, subject, text });
+    } catch (error) {
+      logger.error(`Email to a user failed: ${error.message}`);
+      throw new ErrorHandler("The email could not be sent, please try again later", 502);
+    }
     return;
   }
-  if (isProduction) {
-    logger.error("Email is not set up, see SMTP_HOST in .env.example");
-    throw new ErrorHandler("Emails can't be sent right now", 503);
-  }
+  assertMail();
   logger.info(`Email is not set up. It would say:\nTo: ${to}\n${subject}\n\n${text}\n`);
 };
 

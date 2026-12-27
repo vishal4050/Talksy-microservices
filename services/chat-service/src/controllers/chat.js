@@ -106,8 +106,8 @@ export const getChatDetails = TryCatch(async (req, res) => {
   if (req.query.populate === "true") {
     const findUser = await loadUsers(chat.members);
     chat.members = chat.members.map((id) => {
-      const { _id, name, avatar } = findUser(id);
-      return { _id, name, avatar };
+      const { _id, name, username, avatar } = findUser(id);
+      return { _id, name, username, avatar };
     });
   }
 

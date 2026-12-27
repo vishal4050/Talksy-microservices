@@ -4,7 +4,13 @@ const schema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     bio: { type: String, required: true },
+    // Public: friends find and recognise each other by it.
     username: { type: String, required: true, unique: true, trim: true },
+    // Private and random. The browser mixes it into the password keys, so it is
+    // given to whoever wants to log in with an email or phone number. It must
+    // not be the username, or anyone could look up who owns a phone number.
+    // Missing on older accounts, where the username does this job.
+    loginId: { type: String, unique: true, sparse: true },
     // Missing on accounts from before they were asked for, until the user adds
     // them. "sparse" lets any number of accounts have none.
     email: { type: String, unique: true, sparse: true },

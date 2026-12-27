@@ -11,6 +11,7 @@ import {
   sendReset,
   sendSignupCodes,
   setContact,
+  setUsername,
 } from "./controllers/account.js";
 import {
   changePassword,
@@ -33,7 +34,7 @@ import {
   sendFriendRequest,
 } from "./controllers/friends.js";
 import { getAllUsers, getUserStats, getUsersByIds } from "./controllers/internal.js";
-import { toEmail, toPhone } from "./normalize.js";
+import { isLoginId, toEmail, toPhone, toUsername } from "./normalize.js";
 
 const { app, start, protect } = createService({
   name: "user-service",
@@ -73,6 +74,14 @@ const sixDigits = (field) =>
 const contactCodes = () => [sixDigits("emailCode"), sixDigits("phoneCode").optional()];
 const identifier = () => text("identifier", "Email, Phone or Username", 254);
 
+const newUsername = () =>
+  contactField(
+    "username",
+    "Usernames have 3 to 20 letters, numbers, dots or underscores, and start with a letter",
+    toUsername
+  );
+const loginId = () => text("loginId", "Account", 50);
+
 // The browser sends a derived 32 byte key instead of the password. Checking
 // the shape makes sure a real password can never end up here by mistake.
 const loginKey = (field = "password") =>
@@ -104,8 +113,8 @@ const publicKeys = () =>
     // Uncompressed P-256 points: 65 bytes.
     (keys) => isBase64(keys.encryption, 88, 88) && isBase64(keys.signing, 88, 88)
   );
-const keyBackup = (field = "keyBackup") =>
-  jsonField(field, ({ iv, ct }) => isBase64(iv, 16, 16) && isBase64(ct, 100, 4000));
+const isKeyBackup = ({ iv, ct }) => isBase64(iv, 16, 16) && isBase64(ct, 100, 4000);
+const keyBackup = (field = "keyBackup") => jsonField(field, isKeyBackup);
 
 const user = express.Router();
 
@@ -114,7 +123,8 @@ user.post(
   singleAvatar,
   validate(
     text("name", "Name", 50),
-    username(),
+    newUsername(),
+    body("loginId", "Please update the app and try again").isString().custom(isLoginId),
     text("bio", "Bio", 300),
     ...contact(),
     ...contactCodes(),
@@ -124,9 +134,9 @@ user.post(
   ),
   newUser
 );
-user.post("/signup-code", validate(...contact()), sendSignupCodes);
+user.post("/signup-code", validate(newUsername(), ...contact()), sendSignupCodes);
 user.post("/identify", validate(identifier()), identify);
-user.post("/login", validate(username(), loginKey()), login);
+user.post("/login", validate(loginId(), loginKey()), login);
 user.post(
   "/upgrade",
   validate(
@@ -150,10 +160,10 @@ user.put(
   ),
   resetAccount
 );
-user.post("/recover", validate(username(), loginKey("recoveryKey")), getRecoveryBackup);
+user.post("/recover", validate(loginId(), loginKey("recoveryKey")), getRecoveryBackup);
 user.put(
   "/recover",
-  validate(username(), loginKey("recoveryKey"), loginKey("newPassword"), keyBackup()),
+  validate(loginId(), loginKey("recoveryKey"), loginKey("newPassword"), keyBackup()),
   resetPassword
 );
 user.post("/logout", logout);
@@ -169,9 +179,22 @@ user.put(
 user.post("/contact-code", validate(...contact()), sendContactCodes);
 user.put(
   "/contact",
-  validate(loginKey(), ...contact(), ...contactCodes()),
+  validate(
+    loginKey(),
+    ...contact(),
+    ...contactCodes(),
+    body("newLogin", "Please update the app and try again")
+      .optional()
+      .custom(
+        (value) =>
+          isLoginId(value?.loginId) &&
+          isBase64(value.password, 44, 44) &&
+          isKeyBackup(value.keyBackup ?? {})
+      )
+  ),
   setContact
 );
+user.put("/username", validate(newUsername()), setUsername);
 user.put(
   "/recovery",
   validate(loginKey(), loginKey("recoveryKey"), keyBackup("recoveryBackup")),

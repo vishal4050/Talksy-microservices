@@ -5,22 +5,32 @@ import { User } from "../models/user.js";
 
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const toPublic = ({ _id, name, avatar }) => ({ _id, name, avatar: avatar.url });
+// Never the email, phone number or login ID.
+const toPublic = ({ _id, name, username, avatar }) => ({
+  _id,
+  name,
+  username,
+  avatar: avatar.url,
+});
 
 const getFriendIds = async (userId) =>
   (await chatService.get(`/internal/users/${userId}/friends`)).friends;
 
 export const searchUser = TryCatch(async (req, res) => {
-  const name = String(req.query.name ?? "").trim().slice(0, 100);
+  const name = String(req.query.name ?? "").trim().replace(/^@/, "").slice(0, 100);
 
   // An empty search would hand out the list of all users.
   if (name.length < 2) return res.json({ success: true, users: [] });
 
   const friends = await getFriendIds(req.user);
 
+  const pattern = escapeRegex(name);
   const users = await User.find({
     _id: { $nin: [...friends, req.user] },
-    name: { $regex: escapeRegex(name), $options: "i" },
+    $or: [
+      { name: { $regex: pattern, $options: "i" } },
+      { username: { $regex: `^${pattern}`, $options: "i" } },
+    ],
   }).limit(50);
 
   res.json({ success: true, users: users.map(toPublic) });
@@ -92,7 +102,7 @@ export const acceptFriendRequest = TryCatch(async (req, res, next) => {
 export const getMyNotifications = TryCatch(async (req, res) => {
   const requests = await Request.find({ receiver: req.user }).populate(
     "sender",
-    "name avatar"
+    "name username avatar"
   );
 
   res.json({
@@ -117,6 +127,6 @@ export const getMyFriends = TryCatch(async (req, res, next) => {
     ids = ids.filter((id) => !chat.members.includes(id));
   }
 
-  const friends = await User.find({ _id: { $in: ids } }, "name avatar");
+  const friends = await User.find({ _id: { $in: ids } }, "name username avatar");
   res.json({ success: true, friends: friends.map(toPublic) });
 });

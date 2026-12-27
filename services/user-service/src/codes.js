@@ -30,6 +30,9 @@ export const assertMaySend = async (target) => {
     throw new ErrorHandler("Too many codes, please try again in an hour", 429);
 };
 
+/** After a failed delivery nobody should have to wait. */
+export const mayRetry = (target) => bus.redis.del(`talksy:code-wait:${target}`);
+
 /** Makes a new code. The one before stops working. */
 export const createCode = async (purpose, target) => {
   const code = String(randomInt(1_000_000)).padStart(6, "0");
