@@ -135,15 +135,21 @@ app.get("/", (_req, res) => res.json({ name: "Talksy API", status: "ok" }));
 
 app.use("/api", apiLimiter);
 
-// Everything that takes a password or a recovery code.
+// Everything that takes a password or a code, or sends one.
 app.use(
-  ["login", "new", "upgrade", "backup", "password", "recover", "recovery"].map((path) => `/api/v1/user/${path}`),
+  [
+    "login", "new", "upgrade", "backup", "password", "recover", "recovery",
+    "signup-code", "forgot", "reset", "contact", "contact-code",
+  ].map((path) => `/api/v1/user/${path}`),
   authLimiter
 );
 app.use("/api/v1/admin/verify", authLimiter);
 
 app.use(
-  ["login", "new", "upgrade", "recover", "logout"].map((path) => `/api/v1/user/${path}`),
+  [
+    "login", "new", "upgrade", "recover", "logout",
+    "signup-code", "identify", "forgot", "reset",
+  ].map((path) => `/api/v1/user/${path}`),
   toUser
 );
 app.use("/api/v1/user", requireUser, toUser);

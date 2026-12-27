@@ -2,8 +2,9 @@ import { DOMAIN, ErrorHandler, TryCatch } from "@talksy/shared";
 import bcrypt from "bcryptjs";
 import { bus, mediaService, sessions } from "../clients.js";
 import { User } from "../models/user.js";
+import { checkContact } from "./account.js";
 
-const WRONG_LOGIN = "Invalid Username or Password";
+const WRONG_LOGIN = "Wrong account or password";
 const MAX_FAILURES = 20;
 const FAILURE_WINDOW_S = 15 * 60;
 
@@ -11,9 +12,12 @@ const FAILURE_WINDOW_S = 15 * 60;
 // equally long and the response time doesn't reveal which usernames exist.
 const DUMMY_HASH = bcrypt.hashSync("no such user", 10);
 
-const hash = (value) => bcrypt.hash(value, 10);
+export const hash = (value) => bcrypt.hash(value, 10);
 
 const failureKey = (kind, account) => `talksy:failed-${kind}:${account}`;
+
+export const clearLoginFailures = (userId) =>
+  bus.redis.del(failureKey("login", userId));
 
 /** Stops guessing with a limit per account, on top of the limit per IP. */
 const checkSecret = async ({ kind, filter, user, secret, hashed, isAllowed, message }) => {
@@ -32,7 +36,7 @@ const checkSecret = async ({ kind, filter, user, secret, hashed, isAllowed, mess
   return user;
 };
 
-const checkPassword = async (filter, password, { upgraded = true } = {}) => {
+export const checkPassword = async (filter, password, { upgraded = true } = {}) => {
   const user = await User.findOne(filter).select("+password +keyBackup");
   return checkSecret({
     kind: "login",
@@ -60,9 +64,9 @@ const checkRecoveryKey = async ({ username, recoveryKey }) => {
   });
 };
 
-const sendSession = async (res, user, code, message) => {
+export const sendSession = async (res, user, code, message) => {
   await sessions.create(res, user._id);
-  const { password, keyBackup, recovery, ...profile } = user.toObject();
+  const { password, keyBackup, recovery, previousKeys, ...profile } = user.toObject();
   res.status(code).json({ success: true, user: profile, keyBackup, message });
 };
 
@@ -74,6 +78,7 @@ export const newUser = TryCatch(async (req, res, next) => {
   // Checked before the upload so a taken username doesn't cost a file.
   if (await User.exists({ username }))
     return next(new ErrorHandler("Username is already taken", 400));
+  const { contact, done } = await checkContact(req.body);
 
   const form = new FormData();
   form.append("files", new Blob([req.file.buffer]), "avatar");
@@ -84,12 +89,14 @@ export const newUser = TryCatch(async (req, res, next) => {
       name,
       bio,
       username,
+      ...contact,
       password: await hash(password),
       keyVersion: 2,
       publicKeys,
       keyBackup,
       avatar: files[0],
     });
+    await done();
     await sendSession(res, user, 201, "User created");
   } catch (error) {
     await bus.publish(DOMAIN.MEDIA_ORPHANED, { publicIds: [files[0].public_id] });
@@ -179,7 +186,7 @@ export const resetPassword = TryCatch(async (req, res) => {
   user.keyBackup = keyBackup;
   await user.save();
   // Someone who failed to remember the password may be locked out by now.
-  await bus.redis.del(failureKey("login", user._id));
+  await clearLoginFailures(user._id);
 
   const sessionIds = await sessions.endOthers(user._id);
   if (sessionIds.length) await bus.publish(DOMAIN.SESSIONS_ENDED, { sessionIds });
@@ -196,10 +203,14 @@ export const getMyProfile = TryCatch(async (req, res, next) => {
 export const getPublicKeys = TryCatch(async (req, res) => {
   const users = await User.find(
     { _id: { $in: req.body.ids }, keyVersion: 2 },
-    "publicKeys"
+    "publicKeys +previousKeys"
   );
   res.json({
     success: true,
-    keys: users.map(({ _id, publicKeys }) => ({ _id, publicKeys })),
+    keys: users.map(({ _id, publicKeys, previousKeys }) => ({
+      _id,
+      publicKeys,
+      previousKeys,
+    })),
   });
 });

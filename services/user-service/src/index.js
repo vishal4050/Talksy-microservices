@@ -4,6 +4,15 @@ import express from "express";
 import multer from "multer";
 import { bus, logger } from "./clients.js";
 import {
+  checkReset,
+  identify,
+  resetAccount,
+  sendContactCodes,
+  sendReset,
+  sendSignupCodes,
+  setContact,
+} from "./controllers/account.js";
+import {
   changePassword,
   getKeyBackup,
   getMyProfile,
@@ -24,6 +33,7 @@ import {
   sendFriendRequest,
 } from "./controllers/friends.js";
 import { getAllUsers, getUserStats, getUsersByIds } from "./controllers/internal.js";
+import { toEmail, toPhone } from "./normalize.js";
 
 const { app, start, protect } = createService({
   name: "user-service",
@@ -44,6 +54,24 @@ const text = (field, label, max) =>
     .trim()
     .isLength({ min: 1, max });
 const username = () => text("username", "Username", 50);
+
+// Checks the field and rewrites it to the form that is stored.
+const contactField = (field, message, normalize) =>
+  body(field, message)
+    .isString()
+    .bail()
+    .customSanitizer(normalize)
+    .custom((value) => value !== null);
+const contact = () => [
+  contactField("email", "Please enter a valid email address", toEmail),
+  contactField(
+    "phone", "Please enter a valid phone number, such as +91 98765 43210", toPhone
+  ),
+];
+const sixDigits = (field) =>
+  body(field, "The code has 6 digits").isString().trim().matches(/^\d{6}$/);
+const contactCodes = () => [sixDigits("emailCode"), sixDigits("phoneCode").optional()];
+const identifier = () => text("identifier", "Email, Phone or Username", 254);
 
 // The browser sends a derived 32 byte key instead of the password. Checking
 // the shape makes sure a real password can never end up here by mistake.
@@ -88,12 +116,16 @@ user.post(
     text("name", "Name", 50),
     username(),
     text("bio", "Bio", 300),
+    ...contact(),
+    ...contactCodes(),
     loginKey(),
     publicKeys(),
     keyBackup()
   ),
   newUser
 );
+user.post("/signup-code", validate(...contact()), sendSignupCodes);
+user.post("/identify", validate(identifier()), identify);
 user.post("/login", validate(username(), loginKey()), login);
 user.post(
   "/upgrade",
@@ -105,6 +137,18 @@ user.post(
     keyBackup()
   ),
   upgradeAccount
+);
+user.post("/forgot", validate(identifier()), sendReset);
+user.post("/forgot/verify", validate(identifier(), sixDigits("code")), checkReset);
+user.put(
+  "/reset",
+  validate(
+    body("resetToken", "Please start again").isString().isLength({ min: 43, max: 43 }),
+    loginKey("newPassword"),
+    publicKeys(),
+    keyBackup()
+  ),
+  resetAccount
 );
 user.post("/recover", validate(username(), loginKey("recoveryKey")), getRecoveryBackup);
 user.put(
@@ -121,6 +165,12 @@ user.put(
   "/password",
   validate(loginKey(), loginKey("newPassword"), keyBackup()),
   changePassword
+);
+user.post("/contact-code", validate(...contact()), sendContactCodes);
+user.put(
+  "/contact",
+  validate(loginKey(), ...contact(), ...contactCodes()),
+  setContact
 );
 user.put(
   "/recovery",
