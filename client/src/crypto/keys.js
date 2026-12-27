@@ -13,18 +13,18 @@ export const MIN_PASSWORD = 10;
 const ECDH = { name: "ECDH", namedCurve: "P-256" };
 const ECDSA = { name: "ECDSA", namedCurve: "P-256" };
 
-/**
- * The name of a new account. It is random: people log in with their email or
- * phone number, and this only has to be different for everyone.
- */
-export const createUsername = () =>
+/** Random and private, unlike the username. See loginId in user-service. */
+export const createLoginId = () =>
   `u${Array.from(randomBytes(12), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 
-/** The salt comes from the username, which is different for every account. */
-export const deriveSecrets = async (username, password) => {
+/** Older accounts use their username. */
+export const loginIdOf = (user) => user.loginId ?? user.username;
+
+/** The salt comes from the login ID, which is different for every account. */
+export const deriveSecrets = async (loginId, password) => {
   const master = await argon2id({
     password: password.normalize("NFKC"),
-    salt: await sha256(utf8(`talksy-v2:${username.trim()}`)),
+    salt: await sha256(utf8(`talksy-v2:${loginId.trim()}`)),
     parallelism: 1,
     iterations: 3,
     memorySize: 64 * 1024, // 64 MiB
@@ -79,29 +79,29 @@ const normalizeCode = (code) =>
 
 export const isRecoveryCode = (code) => normalizeCode(code).length === 24;
 
-export const deriveRecoverySecrets = (username, code) =>
-  deriveSecrets(username, `talksy-recovery-v2:${normalizeCode(code)}`);
+export const deriveRecoverySecrets = (loginId, code) =>
+  deriveSecrets(loginId, `talksy-recovery-v2:${normalizeCode(code)}`);
 
-const backupContext = (username) => utf8(`talksy-backup-v2:${username.trim()}`);
+const backupContext = (loginId) => utf8(`talksy-backup-v2:${loginId.trim()}`);
 
-const sealBackup = async (secret, backupKey, username) => {
+const sealBackup = async (secret, backupKey, loginId) => {
   const iv = randomBytes(12);
   const ct = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: backupContext(username) },
+    { name: "AES-GCM", iv, additionalData: backupContext(loginId) },
     backupKey,
     utf8(JSON.stringify(secret))
   );
   return { iv: toBase64(iv), ct: toBase64(ct) };
 };
 
-const openBackup = async (keyBackup, backupKey, username) =>
+const openBackup = async (keyBackup, backupKey, loginId) =>
   JSON.parse(
     fromUtf8(
       await crypto.subtle.decrypt(
         {
           name: "AES-GCM",
           iv: fromBase64(keyBackup.iv),
-          additionalData: backupContext(username),
+          additionalData: backupContext(loginId),
         },
         backupKey,
         fromBase64(keyBackup.ct)
@@ -110,7 +110,7 @@ const openBackup = async (keyBackup, backupKey, username) =>
   );
 
 /** New key pairs for a new account, plus the encrypted backup to store. */
-export const createIdentity = async (username, backupKey) => {
+export const createIdentity = async (loginId, backupKey) => {
   const [encryption, signing] = await Promise.all([
     crypto.subtle.generateKey(ECDH, true, ["deriveBits"]),
     crypto.subtle.generateKey(ECDSA, true, ["sign", "verify"]),
@@ -127,15 +127,15 @@ export const createIdentity = async (username, backupKey) => {
     encryption: await pkcs8(encryption.privateKey),
     signing: await pkcs8(signing.privateKey),
   };
-  return { publicKeys, keyBackup: await sealBackup(secret, backupKey, username) };
+  return { publicKeys, keyBackup: await sealBackup(secret, backupKey, loginId) };
 };
 
 /**
  * Opens the backup. The returned private keys are not extractable: scripts on
  * the page can use them, but nobody can read or copy them.
  */
-export const unlockIdentity = async (keyBackup, backupKey, username) => {
-  const secret = await openBackup(keyBackup, backupKey, username);
+export const unlockIdentity = async (keyBackup, backupKey, loginId) => {
+  const secret = await openBackup(keyBackup, backupKey, loginId);
   return {
     publicKeys: secret.publicKeys,
     encryptionKey: await crypto.subtle.importKey(
@@ -147,9 +147,9 @@ export const unlockIdentity = async (keyBackup, backupKey, username) => {
   };
 };
 
-/** Same keys, encrypted for a new password. */
-export const rewrapBackup = async (keyBackup, oldKey, newKey, username) =>
-  sealBackup(await openBackup(keyBackup, oldKey, username), newKey, username);
+/** Same keys, encrypted for a new password, and maybe for a new login ID. */
+export const rewrapBackup = async (keyBackup, oldKey, newKey, loginId, newLoginId = loginId) =>
+  sealBackup(await openBackup(keyBackup, oldKey, loginId), newKey, newLoginId);
 
 export const importEncryptionKey = (publicKeys) =>
   crypto.subtle.importKey("raw", fromBase64(publicKeys.encryption), ECDH, false, []);

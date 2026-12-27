@@ -8,7 +8,7 @@ import {
   parseEnvelope,
   SignatureError,
 } from "./envelope";
-import { unlockIdentity } from "./keys";
+import { loginIdOf, unlockIdentity } from "./keys";
 import { clear, read, write } from "./store";
 import { fingerprintOf, securityCode } from "./trust";
 
@@ -24,7 +24,7 @@ const setAccount = (next) => {
 
 /** After a login: opens the key backup and keeps the keys on this device. */
 export const unlockAccount = async (user, keyBackup, backupKey) => {
-  const identity = await unlockIdentity(keyBackup, backupKey, user.username);
+  const identity = await unlockIdentity(keyBackup, backupKey, loginIdOf(user));
   await clear("identity");
   await write("identity", user._id, identity);
   setAccount({ userId: user._id, identity, keysChangedAt: user.keysChangedAt });

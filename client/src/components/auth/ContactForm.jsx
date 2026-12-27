@@ -2,6 +2,7 @@ import { Button, Stack, TextField, Typography } from "@mui/material";
 import React, { useState } from "react";
 import toast from "react-hot-toast";
 import CodeField from "./CodeField";
+import NoMailAlert from "./NoMailAlert";
 
 const messageOf = (error) =>
   error?.response?.data?.message || error.message || "Something went wrong";
@@ -11,7 +12,7 @@ const messageOf = (error) =>
  * codes that were sent there.
  *   children         more fields for the first step
  *   check            returns a complaint about those fields, or nothing
- *   sendCodes        ({ email, phone }) => { needsPhoneCode }
+ *   sendCodes        ({ email, phone }) => { needsPhoneCode, isPrinted }
  *   onSubmit         ({ email, phone, emailCode, phoneCode }), may throw
  */
 const ContactForm = ({
@@ -21,7 +22,7 @@ const ContactForm = ({
   const [phone, setPhone] = useState(initialPhone);
   const [emailCode, setEmailCode] = useState("");
   const [phoneCode, setPhoneCode] = useState("");
-  const [sent, setSent] = useState(null); // { needsPhoneCode }
+  const [sent, setSent] = useState(null); // { needsPhoneCode, isPrinted }
   const [isLoading, setIsLoading] = useState(false);
 
   const run = async (action) => {
@@ -37,10 +38,11 @@ const ContactForm = ({
 
   const send = () =>
     run(async () => {
-      setSent(await sendCodes({ email, phone }));
+      const answer = await sendCodes({ email, phone });
+      setSent(answer);
       setEmailCode("");
       setPhoneCode("");
-      toast.success("Code sent");
+      if (!answer.isPrinted) toast.success("Code sent");
     });
 
   const submitHandler = (e) => {
@@ -64,6 +66,7 @@ const ContactForm = ({
           fullWidth
           type="email"
           label="Email"
+          helperText="Email and phone number are private. Nobody else sees them."
           autoComplete="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
@@ -86,10 +89,15 @@ const ContactForm = ({
       {sent && (
         <Stack spacing={2}>
           <Typography variant="h6">Enter your code</Typography>
-          <Typography color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
-            We sent a 6-digit code to {email}
-            {sent.needsPhoneCode && ` and another one to ${phone}`}. It works for 10 minutes.
-          </Typography>
+          {sent.isPrinted ? (
+            <NoMailAlert />
+          ) : (
+            <Typography color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+              We sent a 6-digit code to {email}
+              {sent.needsPhoneCode && ` and another one to ${phone}`}. It works for 10
+              minutes. Check your spam folder too.
+            </Typography>
+          )}
           <CodeField autoFocus label="Code from the email" value={emailCode} onChange={setEmailCode} />
           {sent.needsPhoneCode && (
             <CodeField label="Code from the SMS" value={phoneCode} onChange={setPhoneCode} />

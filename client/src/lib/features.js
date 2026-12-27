@@ -9,6 +9,13 @@ const transformImage = (url, width = 100) => {
   return newUrl;
 };
 
+/**
+ * "@name", or "" for people who have not chosen one. For a short time accounts
+ * were made with a random username, which would only confuse.
+ */
+const handleOf = (user) =>
+  user?.username && !/^u[0-9a-f]{24}$/.test(user.username) ? `@${user.username}` : "";
+
 const getLast7Days = () => {
   const currentDate = moment();
 
@@ -32,4 +39,4 @@ const getOrSaveFromStorage = ({ key, value, get }) => {
   else localStorage.setItem(key, JSON.stringify(value));
 };
 
-export { transformImage, getLast7Days, getOrSaveFromStorage };
+export { handleOf, transformImage, getLast7Days, getOrSaveFromStorage };

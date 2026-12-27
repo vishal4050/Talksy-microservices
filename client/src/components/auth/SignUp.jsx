@@ -9,7 +9,7 @@ import { server } from "../../constants/config";
 import { unlockAccount } from "../../crypto/account";
 import {
   createIdentity,
-  createUsername,
+  createLoginId,
   deriveSecrets,
   MIN_PASSWORD,
 } from "../../crypto/keys";
@@ -19,12 +19,14 @@ import { cleanAvatar } from "../../utils/avatar";
 import { VisuallyHiddenInput } from "../styles/StyledComponents";
 import ContactForm from "./ContactForm";
 import PasswordField from "./PasswordField";
+import UsernameField from "./UsernameField";
 
 /** onCreated({ user, code }) gets the new account and its recovery code. */
 const SignUp = ({ onCreated }) => {
   const dispatch = useDispatch();
   const avatar = useFileHandler("single");
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [bio, setBio] = useState("");
   const [password, setPassword] = useState("");
 
@@ -35,13 +37,13 @@ const SignUp = ({ onCreated }) => {
   };
 
   const sendCodes = async (contact) =>
-    (await axios.post(`${server}/api/v1/user/signup-code`, contact)).data;
+    (await axios.post(`${server}/api/v1/user/signup-code`, { username, ...contact })).data;
 
   const submitHandler = async (contact) => {
     // The password stays in the browser, see crypto/keys.js.
-    const username = createUsername();
-    const { loginKey, backupKey } = await deriveSecrets(username, password);
-    const { publicKeys, keyBackup } = await createIdentity(username, backupKey);
+    const loginId = createLoginId();
+    const { loginKey, backupKey } = await deriveSecrets(loginId, password);
+    const { publicKeys, keyBackup } = await createIdentity(loginId, backupKey);
 
     const formData = new FormData();
     formData.append("avatar", await cleanAvatar(avatar.file), "avatar.jpg");
@@ -49,6 +51,7 @@ const SignUp = ({ onCreated }) => {
       name,
       bio,
       username,
+      loginId,
       ...contact,
       password: loginKey,
       publicKeys: JSON.stringify(publicKeys),
@@ -64,7 +67,7 @@ const SignUp = ({ onCreated }) => {
 
     try {
       const { code, recoverySetAt } = await setUpRecovery(
-        username, { loginKey, backupKey }, data.keyBackup
+        loginId, { loginKey, backupKey }, data.keyBackup
       );
       onCreated({ user: { ...data.user, recoverySetAt }, code });
     } catch {
@@ -105,6 +108,7 @@ const SignUp = ({ onCreated }) => {
         value={name}
         onChange={(e) => setName(e.target.value)}
       />
+      <UsernameField value={username} onChange={setUsername} />
       <TextField
         required
         fullWidth

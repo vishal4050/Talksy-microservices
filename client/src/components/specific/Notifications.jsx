@@ -2,6 +2,7 @@ import { Button, Dialog, DialogContent, DialogTitle, List, Skeleton, Typography 
 import React from "react";
 import { useDispatch } from "react-redux";
 import { useAsyncMutation, useErrors } from "../../hooks/hook";
+import { handleOf } from "../../lib/features";
 import { useAcceptFriendRequestMutation, useGetNotificationsQuery } from "../../redux/api/api";
 import { setIsNotification } from "../../redux/reducers/misc";
 import UserItem from "../shared/UserItem";
@@ -27,7 +28,7 @@ const Notifications = () => {
         ) : requests.length ? (
           <List disablePadding>
             {requests.map(({ sender, _id }) => (
-              <UserItem key={_id} user={sender} detail="Wants to chat with you">
+              <UserItem key={_id} user={sender} detail={handleOf(sender) || "Wants to chat with you"}>
                 <Button
                   size="small"
                   variant="contained"

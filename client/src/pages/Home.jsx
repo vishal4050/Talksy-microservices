@@ -3,11 +3,13 @@ import React from "react";
 import { useDispatch } from "react-redux";
 import { useOutletContext } from "react-router-dom";
 import EmptyState from "../components/shared/EmptyState";
+import { handleOf } from "../lib/features";
 import {
   setIsContact,
   setIsNewGroup,
   setIsRecovery,
   setIsSearch,
+  setIsUsername,
 } from "../redux/reducers/misc";
 
 const Home = () => {
@@ -15,6 +17,19 @@ const Home = () => {
   const { user } = useOutletContext();
   return (
     <Stack bgcolor="background.default" height="100%">
+      {!handleOf(user) && (
+        <Alert
+          severity="warning"
+          sx={{ m: 2, mb: 0 }}
+          action={
+            <Button color="inherit" onClick={() => dispatch(setIsUsername(true))}>
+              Choose
+            </Button>
+          }
+        >
+          Choose a username, so friends can find you without your email or phone number.
+        </Alert>
+      )}
       {!user.email && (
         <Alert
           severity="warning"
@@ -26,7 +41,7 @@ const Home = () => {
           }
         >
           Add your email and phone number to log in with them and to reset a forgotten
-          password.
+          password. Nobody else sees them.
         </Alert>
       )}
       {!user.recoverySetAt && (

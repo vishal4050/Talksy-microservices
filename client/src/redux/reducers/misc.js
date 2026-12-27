@@ -8,6 +8,7 @@ const initialState = {
   isSearch: false,
   isRecovery: false,
   isContact: false,
+  isUsername: false,
   isFileMenu: false,
 };
 
@@ -30,6 +31,9 @@ const miscSlice = createSlice({
     setIsFileMenu: (state, action) => {
       state.isFileMenu = action.payload;
     },
+    setIsUsername: (state, action) => {
+      state.isUsername = action.payload;
+    },
     setIsContact: (state, action) => {
       state.isContact = action.payload;
     },
@@ -51,4 +55,5 @@ export const {
   setIsFileMenu,
   setIsRecovery,
   setIsContact,
+  setIsUsername,
 } = miscSlice.actions;

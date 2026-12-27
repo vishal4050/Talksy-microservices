@@ -3,6 +3,7 @@ import { Button, Dialog, DialogContent, DialogTitle, LinearProgress, List, Typog
 import React, { useEffect, useState } from "react";
 import { useDispatch } from "react-redux";
 import { useAsyncMutation, useErrors } from "../../hooks/hook";
+import { handleOf } from "../../lib/features";
 import { useSearchUserQuery, useSendFriendRequestMutation } from "../../redux/api/api";
 import { setIsSearch } from "../../redux/reducers/misc";
 import FilterField from "../shared/FilterField";
@@ -41,12 +42,12 @@ const Search = () => {
     <Dialog open onClose={() => dispatch(setIsSearch(false))} maxWidth="xs" fullWidth>
       <DialogTitle>Find people</DialogTitle>
       <DialogContent sx={{ minHeight: "18rem" }}>
-        <FilterField autoFocus label="Search by name" value={text} onChange={setText} />
+        <FilterField autoFocus label="Name or @username" value={text} onChange={setText} />
         <LinearProgress sx={{ mt: 1, visibility: isFetching ? "visible" : "hidden" }} />
 
         <List>
           {users.map((user) => (
-            <UserItem user={user} key={user._id}>
+            <UserItem user={user} key={user._id} detail={handleOf(user)}>
               {requested.includes(user._id) ? (
                 <Button size="small" disabled startIcon={<CheckIcon />}>
                   Requested

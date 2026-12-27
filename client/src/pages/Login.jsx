@@ -44,12 +44,12 @@ const Login = () => {
     const toastId = toast.loading("Logging in...");
     setIsLoading(true);
     try {
-      const username = await identify(identifier);
+      const loginId = await identify(identifier);
       // The password stays in the browser, see crypto/keys.js.
-      const { loginKey, backupKey } = await deriveSecrets(username, password);
+      const { loginKey, backupKey } = await deriveSecrets(loginId, password);
       const { data } = await axios.post(
         `${server}/api/v1/user/login`,
-        { username, password: loginKey },
+        { loginId, password: loginKey },
         { withCredentials: true }
       );
       await unlockAccount(data.user, data.keyBackup, backupKey);
@@ -71,7 +71,7 @@ const Login = () => {
           required
           fullWidth
           label="Email or phone number"
-          helperText="Older accounts can also use their username."
+          helperText="No email on your account yet? Use your username."
           autoComplete="username"
           value={identifier}
           onChange={(e) => setIdentifier(e.target.value)}

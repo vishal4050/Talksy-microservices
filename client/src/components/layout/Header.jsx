@@ -20,6 +20,7 @@ import {
   setIsNotification,
   setIsRecovery,
   setIsSearch,
+  setIsUsername,
 } from "../../redux/reducers/misc";
 import Logo from "../shared/Logo";
 
@@ -29,13 +30,13 @@ const NewGroupDialog = lazy(() => import("../specific/NewGroup"));
 const ProfileDrawer = lazy(() => import("../specific/Profile"));
 const ChangePasswordDialog = lazy(() => import("../dialogs/ChangePasswordDialog"));
 const ContactDialog = lazy(() => import("../dialogs/ContactDialog"));
+const UsernameDialog = lazy(() => import("../dialogs/UsernameDialog"));
 const RecoveryDialog = lazy(() => import("../dialogs/RecoveryDialog"));
 
 const Header = ({ user }) => {
   const dispatch = useDispatch();
-  const { isSearch, isNotification, isNewGroup, isRecovery, isContact } = useSelector(
-    (state) => state.misc
-  );
+  const { isSearch, isNotification, isNewGroup, isRecovery, isContact, isUsername } =
+    useSelector((state) => state.misc);
   const [isProfile, setIsProfile] = useState(false);
   const [isChangePassword, setIsChangePassword] = useState(false);
 
@@ -108,6 +109,10 @@ const Header = ({ user }) => {
               setIsProfile(false);
               setIsChangePassword(true);
             }}
+            onUsername={() => {
+              setIsProfile(false);
+              dispatch(setIsUsername(true));
+            }}
             onContact={() => {
               setIsProfile(false);
               dispatch(setIsContact(true));
@@ -117,6 +122,9 @@ const Header = ({ user }) => {
               dispatch(setIsRecovery(true));
             }}
           />
+        )}
+        {isUsername && (
+          <UsernameDialog onClose={() => dispatch(setIsUsername(false))} />
         )}
         {isContact && <ContactDialog onClose={() => dispatch(setIsContact(false))} />}
         {isRecovery && <RecoveryDialog onClose={() => dispatch(setIsRecovery(false))} />}

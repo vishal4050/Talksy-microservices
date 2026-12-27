@@ -4,10 +4,10 @@ import React, { useState } from "react";
 import toast from "react-hot-toast";
 import { useSelector } from "react-redux";
 import { server } from "../../constants/config";
-import { deriveSecrets, MIN_PASSWORD, rewrapBackup } from "../../crypto/keys";
+import { deriveSecrets, loginIdOf, MIN_PASSWORD, rewrapBackup } from "../../crypto/keys";
 
 const ChangePasswordDialog = ({ onClose }) => {
-  const { username } = useSelector((state) => state.auth.user);
+  const loginId = useSelector((state) => loginIdOf(state.auth.user));
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -21,8 +21,8 @@ const ChangePasswordDialog = ({ onClose }) => {
     setIsLoading(true);
     try {
       const config = { withCredentials: true };
-      const before = await deriveSecrets(username, current);
-      const after = await deriveSecrets(username, next);
+      const before = await deriveSecrets(loginId, current);
+      const after = await deriveSecrets(loginId, next);
 
       const { data: backup } = await axios.post(
         `${server}/api/v1/user/backup`, { password: before.loginKey }, config
@@ -33,7 +33,7 @@ const ChangePasswordDialog = ({ onClose }) => {
           password: before.loginKey,
           newPassword: after.loginKey,
           keyBackup: await rewrapBackup(
-            backup.keyBackup, before.backupKey, after.backupKey, username
+            backup.keyBackup, before.backupKey, after.backupKey, loginId
           ),
         },
         config

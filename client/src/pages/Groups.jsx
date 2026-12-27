@@ -30,6 +30,7 @@ import EmptyState from "../components/shared/EmptyState";
 import FilterField from "../components/shared/FilterField";
 import UserItem from "../components/shared/UserItem";
 import { useAsyncMutation, useErrors } from "../hooks/hook";
+import { handleOf } from "../lib/features";
 import {
   useChatDetailsQuery,
   useDeleteChatMutation,
@@ -181,7 +182,9 @@ const GroupDetails = ({ chatId }) => {
                 key={member._id}
                 user={member}
                 isOnline={isOnline}
-                detail={isMe ? "You" : isOnline ? "Online" : "Offline"}
+                detail={[handleOf(member), isMe ? "You" : isOnline ? "Online" : "Offline"]
+                  .filter(Boolean)
+                  .join(" · ")}
               >
                 {member._id === creator && <Chip size="small" label="Admin" />}
                 {isAdmin && !isMe && (

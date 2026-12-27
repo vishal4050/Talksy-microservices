@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import toast from "react-hot-toast";
 import { useDispatch } from "react-redux";
 import { unlockAccount } from "../../crypto/account";
-import { isRecoveryCode, MIN_PASSWORD } from "../../crypto/keys";
+import { isRecoveryCode, loginIdOf, MIN_PASSWORD } from "../../crypto/keys";
 import {
   identify,
   requestResetCode,
@@ -14,6 +14,7 @@ import {
 } from "../../crypto/recovery";
 import { userExists } from "../../redux/reducers/auth";
 import CodeField from "./CodeField";
+import NoMailAlert from "./NoMailAlert";
 import PasswordField from "./PasswordField";
 
 /**
@@ -29,7 +30,8 @@ const ForgotPassword = ({ initialIdentifier, initialCode = "", onBack, onCreated
   const [step, setStep] = useState(initialCode ? "code" : "account");
   const [identifier, setIdentifier] = useState(initialIdentifier);
   const [code, setCode] = useState(initialCode);
-  const [proof, setProof] = useState(null); // { username, resetToken }
+  const [isPrinted, setIsPrinted] = useState(false);
+  const [proof, setProof] = useState(null); // { loginId, resetToken }
   const [recoveryCode, setRecoveryCode] = useState("");
   const [password, setPassword] = useState("");
   const [isAccepted, setIsAccepted] = useState(false);
@@ -50,8 +52,9 @@ const ForgotPassword = ({ initialIdentifier, initialCode = "", onBack, onCreated
 
   const sendCode = () =>
     run(async () => {
-      const { message } = await requestResetCode(identifier);
-      toast.success(message);
+      const answer = await requestResetCode(identifier);
+      setIsPrinted(answer.isPrinted);
+      if (!answer.isPrinted) toast.success(answer.message);
       setStep("code");
     });
 
@@ -69,8 +72,8 @@ const ForgotPassword = ({ initialIdentifier, initialCode = "", onBack, onCreated
       if (recoveryCode.trim() || !proof) {
         if (!isRecoveryCode(recoveryCode))
           throw new Error("A recovery code has 24 characters");
-        const username = proof?.username ?? (await identify(identifier));
-        const data = await resetPassword(username, recoveryCode, password);
+        const loginId = proof?.loginId ?? (await identify(identifier));
+        const data = await resetPassword(loginId, recoveryCode, password);
         await unlockAccount(data.user, data.keyBackup, data.backupKey);
         toast.success(data.message);
         dispatch(userExists(data.user));
@@ -81,7 +84,7 @@ const ForgotPassword = ({ initialIdentifier, initialCode = "", onBack, onCreated
       await unlockAccount(data.user, data.keyBackup, data.backupKey);
       toast.success(data.message);
       try {
-        const recovery = await setUpRecovery(data.user.username, data, data.keyBackup);
+        const recovery = await setUpRecovery(loginIdOf(data.user), data, data.keyBackup);
         onCreated({
           user: { ...data.user, recoverySetAt: recovery.recoverySetAt },
           code: recovery.code,
@@ -135,10 +138,14 @@ const ForgotPassword = ({ initialIdentifier, initialCode = "", onBack, onCreated
 
         {step === "code" && (
           <>
-            <Typography color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
-              If {identifier} has an account, a 6-digit code is on its way. Check your spam
-              folder too.
-            </Typography>
+            {isPrinted ? (
+              <NoMailAlert />
+            ) : (
+              <Typography color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+                If {identifier} has an account, a 6-digit code is on its way. Check your
+                spam folder too.
+              </Typography>
+            )}
             <CodeField autoFocus label="Code" value={code} onChange={setCode} />
             <Button type="submit" variant="contained" size="large" disabled={isLoading}>
               Continue

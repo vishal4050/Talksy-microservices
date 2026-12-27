@@ -2,7 +2,7 @@ import { Button, Dialog, DialogContent, Stack, TextField, Typography } from "@mu
 import React, { useState } from "react";
 import toast from "react-hot-toast";
 import { useDispatch, useSelector } from "react-redux";
-import { deriveSecrets } from "../../crypto/keys";
+import { deriveSecrets, loginIdOf } from "../../crypto/keys";
 import { loadKeyBackup, setUpRecovery } from "../../crypto/recovery";
 import { userExists } from "../../redux/reducers/auth";
 import RecoveryCode from "../auth/RecoveryCode";
@@ -19,9 +19,9 @@ const RecoveryDialog = ({ onClose }) => {
     e.preventDefault();
     setIsLoading(true);
     try {
-      const secrets = await deriveSecrets(user.username, password);
+      const secrets = await deriveSecrets(loginIdOf(user), password);
       const keyBackup = await loadKeyBackup(secrets.loginKey);
-      const recovery = await setUpRecovery(user.username, secrets, keyBackup);
+      const recovery = await setUpRecovery(loginIdOf(user), secrets, keyBackup);
       setCode(recovery.code);
       dispatch(userExists({ ...user, recoverySetAt: recovery.recoverySetAt }));
     } catch (error) {
