@@ -14,6 +14,7 @@ import { bus, logger } from "./clients.js";
 import { MAX_ENVELOPE } from "./envelope.js";
 import {
   createMessage,
+  editMessage,
   getAllMessages,
   getCountsByChat,
   getMessageStats,
@@ -47,6 +48,11 @@ const chatId = () => body("chatId", "Invalid Chat ID").isMongoId();
 const message = express.Router();
 message.use(isAuthenticated);
 message.post("/", attachments, validate(chatId(), envelope()), sendAttachments);
+message.put(
+  "/:id",
+  validate(param("id", "Invalid Message ID").isMongoId(), envelope()),
+  editMessage
+);
 message.get("/:id", validate(param("id", "Invalid Chat ID").isMongoId()), getMessages);
 
 app.use("/api/v1/chat/message", message);

@@ -56,6 +56,9 @@ export const createDomainHandlers = (io, members) => {
       send(members, SOCKET.NEW_MESSAGE, { chatId, message });
       send(members, SOCKET.NEW_MESSAGE_ALERT, { chatId });
     },
+
+    [DOMAIN.MESSAGE_EDITED]: ({ chatId, members, messageId, content }) =>
+      send(members, SOCKET.MESSAGE_EDITED, { chatId, messageId, content }),
   };
 
   return {

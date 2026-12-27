@@ -5,6 +5,7 @@ export const SOCKET = {
   NEW_MESSAGE_ALERT: "NEW_MESSAGE_ALERT",
   NEW_REQUEST: "NEW_REQUEST",
   NEW_MESSAGE: "NEW_MESSAGE",
+  MESSAGE_EDITED: "MESSAGE_EDITED",
   START_TYPING: "START_TYPING",
   STOP_TYPING: "STOP_TYPING",
   ONLINE_USERS: "ONLINE_USERS",
@@ -22,6 +23,7 @@ export const DOMAIN = {
   MEMBER_REMOVED: "chat.member_removed",
   MEMBER_LEFT: "chat.member_left",
   MESSAGE_CREATED: "message.created",
+  MESSAGE_EDITED: "message.edited",
   MEDIA_ORPHANED: "media.orphaned",
   SESSIONS_ENDED: "user.sessions_ended",
 };

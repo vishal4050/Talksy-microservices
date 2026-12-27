@@ -1,10 +1,12 @@
 import { DOMAIN, ErrorHandler, TryCatch } from "@talksy/shared";
 import { bus, chatService, getChatForMember, loadUsers, mediaService } from "./clients.js";
-import { assertEnvelope } from "./envelope.js";
+import { assertEdit, assertEnvelope } from "./envelope.js";
 import { Message } from "./model.js";
 
 const PER_PAGE = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Same as client/src/constants/config.js
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
 
 // Saves the message, then announces it. realtime-service delivers it.
 const saveMessage = async ({ chat, senderId, content, attachments = [] }) => {
@@ -59,6 +61,30 @@ export const sendAttachments = TryCatch(async (req, res, next) => {
     });
     throw error;
   }
+});
+
+export const editMessage = TryCatch(async (req, res, next) => {
+  const { content } = req.body;
+  const message = await Message.findById(req.params.id);
+  if (!message) return next(new ErrorHandler("Message not found", 404));
+
+  const chat = await getChatForMember(message.chat, req.user);
+  if (message.sender.toString() !== req.user)
+    return next(new ErrorHandler("You can only edit your own messages", 403));
+  if (Date.now() - message.createdAt.getTime() > EDIT_WINDOW_MS)
+    return next(new ErrorHandler("Messages can only be edited for 15 minutes", 403));
+  assertEdit(content, message.content, chat);
+
+  message.content = content;
+  await message.save();
+
+  await bus.publish(DOMAIN.MESSAGE_EDITED, {
+    chatId: message.chat,
+    members: chat.members,
+    messageId: message._id,
+    content,
+  });
+  res.json({ success: true, message: "Message edited" });
 });
 
 export const getMessages = TryCatch(async (req, res) => {
