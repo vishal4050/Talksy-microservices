@@ -1,60 +1,21 @@
-import { Add as AddIcon, Remove as RemoveIcon } from "@mui/icons-material";
-import { Avatar, IconButton, ListItem, Stack, Typography } from "@mui/material";
-import React, { memo } from "react";
-import { transformImage } from "../../lib/features";
+import { ListItem, Stack, Typography } from "@mui/material";
+import React from "react";
+import AvatarCard from "./AvatarCard";
 
-const UserItem = ({
-  user,
-  handler,
-  handlerIsLoading,
-  isAdded = false,
-  styling = {},
-}) => {
-  const { name, _id, avatar } = user;
-
-  return (
-    <ListItem>
-      <Stack
-        direction={"row"}
-        alignItems={"center"}
-        spacing={"1rem"}
-        width={"100%"}
-        {...styling}
-      >
-        <Avatar src={transformImage(avatar)} />
-
-        <Typography
-          variant="body1"
-          sx={{
-            flexGlow: 1,
-            display: "-webkit-box",
-            WebkitLineClamp: 1,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            width: "100%",
-          }}
-        >
-          {name}
+/** A person in a list. Whatever can be done with them goes in children. */
+const UserItem = ({ user, detail, isOnline, children }) => (
+  <ListItem sx={{ gap: 1.5, px: 1, py: 1, borderRadius: 1 }}>
+    <AvatarCard avatar={[user.avatar]} name={user.name} size={40} isOnline={isOnline} />
+    <Stack flex={1} minWidth={0}>
+      <Typography noWrap>{user.name}</Typography>
+      {detail && (
+        <Typography variant="caption" color="text.secondary" noWrap>
+          {detail}
         </Typography>
+      )}
+    </Stack>
+    {children}
+  </ListItem>
+);
 
-        <IconButton
-          size="small"
-          sx={{
-            bgcolor: isAdded ? "error.main" : "primary.main",
-            color: "white",
-            "&:hover": {
-              bgcolor: isAdded ? "error.dark" : "primary.dark",
-            },
-          }}
-          onClick={() => handler(_id)}
-          disabled={handlerIsLoading}
-        >
-          {<AddIcon />}
-        </IconButton>
-      </Stack>
-    </ListItem>
-  );
-};
-
-export default memo(UserItem);
+export default UserItem;

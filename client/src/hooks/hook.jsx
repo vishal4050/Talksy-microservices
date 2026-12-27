@@ -9,7 +9,10 @@ const useErrors = (errors = []) => {
         else toast.error(error?.data?.message || "Something went wrong");
       }
     });
-  }, [errors]);
+    // Callers build a new array on every render. Comparing the errors themselves
+    // shows each one once instead of again and again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, errors.map(({ isError, error }) => (isError ? error : null)));
 };
 
 const useAsyncMutation = (mutatationHook) => {
@@ -18,6 +21,7 @@ const useAsyncMutation = (mutatationHook) => {
 
   const [mutate] = mutatationHook();
 
+  // Returns the answer when it worked, otherwise undefined.
   const executeMutation = async (toastMessage, ...args) => {
     setIsLoading(true);
     const toastId = toast.loading(toastMessage || "Updating data...");
@@ -30,6 +34,7 @@ const useAsyncMutation = (mutatationHook) => {
           id: toastId,
         });
         setData(res.data);
+        return res.data;
       } else {
         toast.error(res?.error?.data?.message || "Something went wrong", {
           id: toastId,

@@ -1,7 +1,7 @@
-import { Drawer, Grid, Skeleton } from "@mui/material";
+import { Box } from "@mui/material";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { useNavigate, useParams } from "react-router-dom";
+import { Outlet, useLocation, useMatch, useSearchParams } from "react-router-dom";
 import {
   GET_ONLINE_USERS,
   NEW_MESSAGE_ALERT,
@@ -12,173 +12,128 @@ import {
 } from "../../constants/events";
 import { useErrors, useSocketEvents } from "../../hooks/hook";
 import { getOrSaveFromStorage } from "../../lib/features";
-import { useMyChatsQuery } from "../../redux/api/api";
-import {
-  incrementNotification,
-  setNewMessagesAlert,
-} from "../../redux/reducers/chat";
-import {
-  setIsDeleteMenu,
-  setIsMobile,
-  setSelectedDeleteChat,
-} from "../../redux/reducers/misc";
+import api, { useMyChatsQuery } from "../../redux/api/api";
+import { setNewMessagesAlert } from "../../redux/reducers/chat";
 import { getSocket } from "../../socket";
 import DeleteChatMenu from "../dialogs/DeleteChatMenu";
 import Title from "../shared/Title";
 import ChatList from "../specific/ChatList";
-import Profile from "../specific/Profile";
 import Header from "./Header";
 
-const AppLayout = () => (WrappedComponent) => {
-  return (props) => {
-    const params = useParams();
-    const navigate = useNavigate();
-    const dispatch = useDispatch();
-    const socket = getSocket();
+/**
+ * Header and sidebar around every page of a logged in user. It stays mounted
+ * while the page in the middle changes. On a phone only one of the two columns
+ * fits: the list, or the chat or group that was opened from it.
+ */
+const AppLayout = () => {
+  const dispatch = useDispatch();
+  const socket = getSocket();
 
-    const chatId = params.chatId;
-    const deleteMenuAnchor = useRef(null);
+  const chatId = useMatch("/chat/:chatId")?.params.chatId;
+  const isGroups = useLocation().pathname.startsWith("/groups");
+  const groupId = useSearchParams()[0].get("group");
+  const selectedId = isGroups ? groupId : chatId;
 
-    const [onlineUsers, setOnlineUsers] = useState([]);
+  const [onlineUsers, setOnlineUsers] = useState([]);
+  const [menu, setMenu] = useState({ open: false });
 
-    const { isMobile } = useSelector((state) => state.misc);
-    const { user } = useSelector((state) => state.auth);
-    const { newMessagesAlert } = useSelector((state) => state.chat);
+  const { user } = useSelector((state) => state.auth);
+  const { newMessagesAlert } = useSelector((state) => state.chat);
 
-    const { isLoading, data, isError, error, refetch } = useMyChatsQuery("");
+  const { isLoading, data, isError, error } = useMyChatsQuery("");
+  useErrors([{ isError, error }]);
 
-    useErrors([{ isError, error }]);
+  useEffect(() => {
+    getOrSaveFromStorage({ key: NEW_MESSAGE_ALERT, value: newMessagesAlert });
+  }, [newMessagesAlert]);
 
-    useEffect(() => {
-      getOrSaveFromStorage({ key: NEW_MESSAGE_ALERT, value: newMessagesAlert });
-    }, [newMessagesAlert]);
+  const openMenu = useCallback((e, chat) => {
+    e.preventDefault();
+    setMenu({ open: true, anchor: e.currentTarget, chat });
+  }, []);
 
-    const handleDeleteChat = (e, chatId, groupChat) => {
-      dispatch(setIsDeleteMenu(true));
-      dispatch(setSelectedDeleteChat({ chatId, groupChat }));
-      deleteMenuAnchor.current = e.currentTarget;
-    };
+  const wasConnected = useRef(socket.connected);
 
-    const handleMobileClose = () => dispatch(setIsMobile(false));
-
-    const newMessageAlertListener = useCallback(
-      (data) => {
-        if (data.chatId === chatId) return;
-        dispatch(setNewMessagesAlert(data));
-      },
-      [chatId]
-    );
-
-    const newRequestListener = useCallback(() => {
-      dispatch(incrementNotification());
-    }, [dispatch]);
-
-    const refetchListener = useCallback(() => {
-      refetch();
+  useSocketEvents(socket, {
+    [NEW_MESSAGE_ALERT]: (alert) => {
+      if (alert.chatId !== chatId) dispatch(setNewMessagesAlert(alert));
+    },
+    [NEW_REQUEST]: () => dispatch(api.util.invalidateTags(["Request"])),
+    // Reloads the lists and whatever chat or group is open. The page itself
+    // stays; Chat and Groups leave on their own if theirs no longer exists.
+    [REFETCH_CHATS]: () => {
+      dispatch(api.util.invalidateTags(["Chat"]));
       socket.emit(GET_ONLINE_USERS);
-      navigate("/");
-    }, [refetch, navigate, socket]);
-
-    const onlineUsersListener = useCallback((data) => {
-      setOnlineUsers(data);
-    }, []);
-
-    const presenceListener = useCallback(({ userId, online }) => {
+    },
+    [ONLINE_USERS]: setOnlineUsers,
+    [PRESENCE]: ({ userId, online }) =>
       setOnlineUsers((prev) => {
         const others = prev.filter((id) => id !== userId);
         return online ? [...others, userId] : others;
-      });
-    }, []);
+      }),
+    // Events sent while the connection was lost never arrive, so catch up.
+    connect: () => {
+      if (wasConnected.current) {
+        dispatch(api.util.invalidateTags(["Chat", "Request"]));
+        socket.emit(GET_ONLINE_USERS);
+      }
+      wasConnected.current = true;
+    },
+  });
 
-    const eventHandlers = {
-      [NEW_MESSAGE_ALERT]: newMessageAlertListener,
-      [NEW_REQUEST]: newRequestListener,
-      [REFETCH_CHATS]: refetchListener,
-      [ONLINE_USERS]: onlineUsersListener,
-      [PRESENCE]: presenceListener,
-    };
+  useEffect(() => {
+    socket.emit(GET_ONLINE_USERS);
+  }, [socket]);
 
-    useSocketEvents(socket, eventHandlers);
+  const unread = newMessagesAlert.reduce((sum, { count }) => sum + count, 0);
 
-    useEffect(() => {
-      socket.emit(GET_ONLINE_USERS);
-    }, [socket]);
+  return (
+    <Box display="flex" flexDirection="column" height="100dvh" overflow="hidden">
+      <Title title={unread ? `(${unread}) Talksy` : "Talksy"} />
+      <Header user={user} />
 
-    return (
-      <>
-        <Title />
-        <Header />
+      <Box display="flex" flex={1} minHeight={0}>
+        <Box
+          component="nav"
+          aria-label="Chats"
+          sx={{
+            display: { xs: selectedId ? "none" : "block", md: "block" },
+            width: { xs: "100%", md: "21rem" },
+            flexShrink: 0,
+            borderRight: 1,
+            borderColor: "divider",
+          }}
+        >
+          <ChatList
+            chats={data?.chats}
+            isLoading={isLoading}
+            isGroups={isGroups}
+            selectedId={selectedId}
+            onlineUsers={onlineUsers}
+            newMessagesAlert={newMessagesAlert}
+            onMenu={openMenu}
+          />
+        </Box>
 
-        <DeleteChatMenu
-          dispatch={dispatch}
-          deleteMenuAnchor={deleteMenuAnchor}
-        />
+        <Box
+          component="main"
+          sx={{
+            display: { xs: selectedId ? "block" : "none", md: "block" },
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
+          <Outlet context={{ user, onlineUsers }} />
+        </Box>
+      </Box>
 
-        {isLoading ? (
-          <Skeleton />
-        ) : (
-          <Drawer open={isMobile} onClose={handleMobileClose}>
-            <ChatList
-              w="70vw"
-              chats={data?.chats}
-              chatId={chatId}
-              handleDeleteChat={handleDeleteChat}
-              newMessagesAlert={newMessagesAlert}
-              onlineUsers={onlineUsers}
-            />
-          </Drawer>
-        )}
-
-        <Grid container height={"calc(100vh - 4rem)"}>
-          <Grid
-            item
-            sm={4}
-            md={3}
-            sx={{
-              display: { xs: "none", sm: "block" },
-            }}
-            height={"100%"}
-          >
-            {isLoading ? (
-              <Skeleton />
-            ) : (
-              <ChatList
-                chats={data?.chats}
-                chatId={chatId}
-                handleDeleteChat={handleDeleteChat}
-                newMessagesAlert={newMessagesAlert}
-                onlineUsers={onlineUsers}
-              />
-            )}
-          </Grid>
-          <Grid item xs={12} sm={8} md={5} lg={6} height={"100%"}>
-            {/* The key gives each chat a fresh page: nothing from the previous
-                chat, above all its member list, can be reused by mistake. */}
-            <WrappedComponent
-              key={chatId}
-              {...props}
-              chatId={chatId}
-              user={user}
-            />
-          </Grid>
-
-          <Grid
-            item
-            md={4}
-            lg={3}
-            height={"100%"}
-            sx={{
-              display: { xs: "none", md: "block" },
-              padding: "2rem",
-              bgcolor: "rgba(0,0,0,0.85)",
-            }}
-          >
-            <Profile user={user} />
-          </Grid>
-        </Grid>
-      </>
-    );
-  };
+      <DeleteChatMenu
+        menu={menu}
+        onClose={() => setMenu((prev) => ({ ...prev, open: false }))}
+        openChatId={selectedId}
+      />
+    </Box>
+  );
 };
 
 export default AppLayout;

@@ -1,6 +1,5 @@
-import { Skeleton, keyframes, styled } from "@mui/material";
-import { Link as LinkComponent } from "react-router-dom";
-import { grayColor, matBlack } from "../../constants/color";
+import { styled } from "@mui/material";
+import { grayColor, matBlack, raspberry } from "../../constants/color";
 
 const VisuallyHiddenInput = styled("input")({
   border: 0,
@@ -14,23 +13,19 @@ const VisuallyHiddenInput = styled("input")({
   width: 1,
 });
 
-const Link = styled(LinkComponent)`
-  text-decoration: none;
-  color: black;
-  padding: 1rem;
-  &:hover {
-    background-color: rgba(0, 0, 0, 0.1);
-  }
-`;
-
 const InputBox = styled("input")`
-  width: 100%;
-  height: 100%;
-  border: none;
+  flex: 1;
+  min-width: 0;
+  height: 2.75rem;
+  border: 1px solid transparent;
   outline: none;
-  padding: 0 3rem;
+  padding: 0 1.25rem;
   border-radius: 1.5rem;
   background-color: ${grayColor};
+  font: inherit;
+  &:focus {
+    border-color: ${raspberry};
+  }
 `;
 
 const SearchField = styled("input")`
@@ -57,21 +52,9 @@ const CurveButton = styled("button")`
   }
 `;
 
-const bounceAnimation = keyframes`
-0% { transform: scale(1); }
-50% { transform: scale(1.5); }
-100% { transform: scale(1); }
-`;
-
-const BouncingSkeleton = styled(Skeleton)(() => ({
-  animation: `${bounceAnimation} 1s infinite`,
-}));
-
 export {
   CurveButton,
   SearchField,
   InputBox,
-  Link,
   VisuallyHiddenInput,
-  BouncingSkeleton,
 };

@@ -1,58 +1,38 @@
-import React from "react";
-import { Avatar, Stack, Typography } from "@mui/material";
-import {
-  Face as FaceIcon,
-  AlternateEmail as UserNameIcon,
-  CalendarMonth as CalendarIcon,
-} from "@mui/icons-material";
+import { Logout as LogoutIcon, Password as PasswordIcon } from "@mui/icons-material";
+import { Button, Divider, Drawer, Stack, Typography } from "@mui/material";
 import moment from "moment";
-import { transformImage } from "../../lib/features";
+import React from "react";
+import AvatarCard from "../shared/AvatarCard";
 
-const Profile = ({ user }) => {
-  return (
-    <Stack spacing={"2rem"} direction={"column"} alignItems={"center"}>
-      <Avatar
-        src={transformImage(user?.avatar?.url)}
-        sx={{
-          width: 200,
-          height: 200,
-          objectFit: "contain",
-          marginBottom: "1rem",
-          border: "5px solid white",
-        }}
-      />
-      <ProfileCard heading={"Bio"} text={user?.bio} />
-      <ProfileCard
-        heading={"Username"}
-        text={user?.username}
-        Icon={<UserNameIcon />}
-      />
-      <ProfileCard heading={"Name"} text={user?.name} Icon={<FaceIcon />} />
-      <ProfileCard
-        heading={"Joined"}
-        text={moment(user?.createdAt).fromNow()}
-        Icon={<CalendarIcon />}
-      />
+const Profile = ({ user, onClose, onChangePassword, onLogout }) => (
+  <Drawer anchor="right" open onClose={onClose}>
+    <Stack width="min(20rem, 85vw)" p={3} spacing={2} height="100%">
+      <Stack alignItems="center" spacing={1} pt={2}>
+        <AvatarCard avatar={[user?.avatar?.url]} name={user?.name} size={120} />
+        <Typography variant="h6">{user?.name}</Typography>
+        <Typography color="text.secondary">@{user?.username}</Typography>
+      </Stack>
+      <Divider />
+      <Detail heading="Bio" text={user?.bio} />
+      <Detail heading="Joined" text={moment(user?.createdAt).format("D MMMM YYYY")} />
+      <Stack flex={1} justifyContent="flex-end" spacing={1}>
+        <Button startIcon={<PasswordIcon />} variant="outlined" onClick={onChangePassword}>
+          Change password
+        </Button>
+        <Button startIcon={<LogoutIcon />} color="inherit" onClick={onLogout}>
+          Log out
+        </Button>
+      </Stack>
     </Stack>
-  );
-};
+  </Drawer>
+);
 
-const ProfileCard = ({ text, Icon, heading }) => (
-  <Stack
-    direction={"row"}
-    alignItems={"center"}
-    spacing={"1rem"}
-    color={"white"}
-    textAlign={"center"}
-  >
-    {Icon && Icon}
-
-    <Stack>
-      <Typography variant="body1">{text}</Typography>
-      <Typography color={"gray"} variant="caption">
-        {heading}
-      </Typography>
-    </Stack>
+const Detail = ({ heading, text }) => (
+  <Stack>
+    <Typography variant="caption" color="text.secondary">
+      {heading}
+    </Typography>
+    <Typography sx={{ overflowWrap: "anywhere" }}>{text}</Typography>
   </Stack>
 );
 

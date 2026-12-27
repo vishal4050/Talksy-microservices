@@ -9,6 +9,8 @@ import { userExists, userNotExists } from "./redux/reducers/auth";
 import toast, { Toaster } from "react-hot-toast";
 import { SocketProvider } from "./socket";
 import { isSupported, restoreAccount } from "./crypto/account";
+import AppLayout from "./components/layout/AppLayout";
+import api from "./redux/api/api";
 
 const Home = lazy(() => import("./pages/Home"));
 const Login = lazy(() => import("./pages/Login"));
@@ -51,6 +53,12 @@ const App = () => {
     resume();
   }, [dispatch]);
 
+  // Forget the chats of whoever just logged out, or the next person to log in
+  // would see them until the page is reloaded.
+  useEffect(() => {
+    if (!user) dispatch(api.util.resetApiState());
+  }, [user, dispatch]);
+
   if (!isSupported())
     return (
       <p style={{ padding: "2rem" }}>
@@ -72,9 +80,12 @@ const App = () => {
               </SocketProvider>
             }
           >
-            <Route path="/" element={<Home />} />
-            <Route path="/chat/:chatId" element={<Chat />} />
-            <Route path="/groups" element={<Groups />} />
+            {/* One layout for all three, so it stays in place between pages. */}
+            <Route element={<AppLayout />}>
+              <Route path="/" element={<Home />} />
+              <Route path="/chat/:chatId" element={<Chat />} />
+              <Route path="/groups" element={<Groups />} />
+            </Route>
           </Route>
 
           <Route
@@ -96,7 +107,7 @@ const App = () => {
         </Routes>
       </Suspense>
 
-      <Toaster position="bottom-center" />
+      <Toaster position="top-center" />
     </BrowserRouter>
   );
 };

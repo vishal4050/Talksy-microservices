@@ -1,71 +1,37 @@
 import {
-  AppBar,
-  Backdrop,
-  Badge,
-  Box,
-  IconButton,
-  Toolbar,
-  Tooltip,
-  Typography,
-} from "@mui/material";
-import React, { Suspense, lazy, useState } from "react";
-import { orange } from "../../constants/color";
-import {
-  Add as AddIcon,
-  Menu as MenuIcon,
-  Search as SearchIcon,
-  Group as GroupIcon,
-  Logout as LogoutIcon,
+  GroupAdd as GroupAddIcon,
   Notifications as NotificationsIcon,
-  Password as PasswordIcon,
+  PersonAdd as PersonAddIcon,
 } from "@mui/icons-material";
-import { useNavigate } from "react-router-dom";
+import { Avatar, Backdrop, Badge, Box, IconButton, Stack, Tooltip } from "@mui/material";
 import axios from "axios";
-import { server } from "../../constants/config";
+import React, { Suspense, lazy, useState } from "react";
 import toast from "react-hot-toast";
 import { useDispatch, useSelector } from "react-redux";
-import { userNotExists } from "../../redux/reducers/auth";
-import {
-  setIsMobile,
-  setIsNewGroup,
-  setIsNotification,
-  setIsSearch,
-} from "../../redux/reducers/misc";
-import { resetNotificationCount } from "../../redux/reducers/chat";
+import { Link } from "react-router-dom";
+import { server } from "../../constants/config";
 import { lockAccount } from "../../crypto/account";
+import { transformImage } from "../../lib/features";
+import { useGetNotificationsQuery } from "../../redux/api/api";
+import { userNotExists } from "../../redux/reducers/auth";
+import { setIsNewGroup, setIsNotification, setIsSearch } from "../../redux/reducers/misc";
+import Logo from "../shared/Logo";
 
 const SearchDialog = lazy(() => import("../specific/Search"));
-const NotifcationDialog = lazy(() => import("../specific/Notifications"));
+const NotificationDialog = lazy(() => import("../specific/Notifications"));
 const NewGroupDialog = lazy(() => import("../specific/NewGroup"));
-const ChangePasswordDialog = lazy(() =>
-  import("../dialogs/ChangePasswordDialog")
-);
+const ProfileDrawer = lazy(() => import("../specific/Profile"));
+const ChangePasswordDialog = lazy(() => import("../dialogs/ChangePasswordDialog"));
 
-const Header = () => {
-  const navigate = useNavigate();
+const Header = ({ user }) => {
   const dispatch = useDispatch();
-
-  const { isSearch, isNotification, isNewGroup } = useSelector(
-    (state) => state.misc
-  );
+  const { isSearch, isNotification, isNewGroup } = useSelector((state) => state.misc);
+  const [isProfile, setIsProfile] = useState(false);
   const [isChangePassword, setIsChangePassword] = useState(false);
 
-  const { notificationCount } = useSelector((state) => state.chat);
-
-  const handleMobile = () => dispatch(setIsMobile(true));
-
-  const openSearch = () => dispatch(setIsSearch(true));
-
-  const openNewGroup = () => {
-    dispatch(setIsNewGroup(true));
-  };
-
-  const openNotification = () => {
-    dispatch(setIsNotification(true));
-    dispatch(resetNotificationCount());
-  };
-
-  const navigateToGroup = () => navigate("/groups");
+  // Also counts requests that arrived while this person was away.
+  const { data } = useGetNotificationsQuery();
+  const requestCount = data?.allRequests.length;
 
   const logoutHandler = async () => {
     try {
@@ -84,120 +50,70 @@ const Header = () => {
 
   return (
     <>
-      <Box sx={{ flexGrow: 1 }} height={"4rem"}>
-        <AppBar
-          position="static"
-          sx={{
-            bgcolor: orange,
-          }}
-        >
-          <Toolbar>
-            <Typography
-              variant="h6"
-              sx={{
-                display: { xs: "none", sm: "block" },
-              }}
-            >
-              ChatHub
-            </Typography>
+      <Box
+        component="header"
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          height: "3.75rem",
+          flexShrink: 0,
+          px: 2,
+          bgcolor: "text.primary",
+          color: "white",
+        }}
+      >
+        <Link to="/" style={{ color: "inherit", textDecoration: "none" }} aria-label="Talksy home">
+          <Logo />
+        </Link>
 
-            <Box
-              sx={{
-                display: { xs: "block", sm: "none" },
-              }}
-            >
-              <IconButton color="inherit" onClick={handleMobile}>
-                <MenuIcon />
-              </IconButton>
-            </Box>
-            <Box
-              sx={{
-                flexGrow: 1,
-              }}
-            />
-            <Box>
-              <IconBtn
-                title={"Search"}
-                icon={<SearchIcon />}
-                onClick={openSearch}
-              />
-
-              <IconBtn
-                title={"New Group"}
-                icon={<AddIcon />}
-                onClick={openNewGroup}
-              />
-
-              <IconBtn
-                title={"Manage Groups"}
-                icon={<GroupIcon />}
-                onClick={navigateToGroup}
-              />
-
-              <IconBtn
-                title={"Notifications"}
-                icon={<NotificationsIcon />}
-                onClick={openNotification}
-                value={notificationCount}
-              />
-
-              <IconBtn
-                title={"Change Password"}
-                icon={<PasswordIcon />}
-                onClick={() => setIsChangePassword(true)}
-              />
-
-              <IconBtn
-                title={"Logout"}
-                icon={<LogoutIcon />}
-                onClick={logoutHandler}
-              />
-            </Box>
-          </Toolbar>
-        </AppBar>
+        <Stack direction="row" alignItems="center" spacing={0.5}>
+          <IconBtn title="Find people" onClick={() => dispatch(setIsSearch(true))}>
+            <PersonAddIcon />
+          </IconBtn>
+          <IconBtn title="New group" onClick={() => dispatch(setIsNewGroup(true))}>
+            <GroupAddIcon />
+          </IconBtn>
+          <IconBtn title="Friend requests" onClick={() => dispatch(setIsNotification(true))}>
+            <Badge badgeContent={requestCount} color="primary">
+              <NotificationsIcon />
+            </Badge>
+          </IconBtn>
+          <IconBtn title="Your profile" onClick={() => setIsProfile(true)}>
+            <Avatar src={transformImage(user?.avatar?.url)} alt="" sx={{ width: 32, height: 32 }} />
+          </IconBtn>
+        </Stack>
       </Box>
 
-      {isSearch && (
-        <Suspense fallback={<Backdrop open />}>
-          <SearchDialog />
-        </Suspense>
-      )}
-
-      {isNotification && (
-        <Suspense fallback={<Backdrop open />}>
-          <NotifcationDialog />
-        </Suspense>
-      )}
-
-      {isNewGroup && (
-        <Suspense fallback={<Backdrop open />}>
-          <NewGroupDialog />
-        </Suspense>
-      )}
-
-      {isChangePassword && (
-        <Suspense fallback={<Backdrop open />}>
+      <Suspense fallback={<Backdrop open />}>
+        {isSearch && <SearchDialog />}
+        {isNotification && <NotificationDialog />}
+        {isNewGroup && <NewGroupDialog />}
+        {isProfile && (
+          <ProfileDrawer
+            user={user}
+            onClose={() => setIsProfile(false)}
+            onLogout={logoutHandler}
+            onChangePassword={() => {
+              setIsProfile(false);
+              setIsChangePassword(true);
+            }}
+          />
+        )}
+        {isChangePassword && (
           <ChangePasswordDialog onClose={() => setIsChangePassword(false)} />
-        </Suspense>
-      )}
+        )}
+      </Suspense>
     </>
   );
 };
 
-const IconBtn = ({ title, icon, onClick, value }) => {
-  return (
-    <Tooltip title={title}>
-      <IconButton color="inherit" size="large" onClick={onClick}>
-        {value ? (
-          <Badge badgeContent={value} color="error">
-            {icon}
-          </Badge>
-        ) : (
-          icon
-        )}
-      </IconButton>
-    </Tooltip>
-  );
-};
+const IconBtn = ({ title, onClick, children }) => (
+  <Tooltip title={title}>
+    <IconButton color="inherit" aria-label={title} onClick={onClick}>
+      {children}
+    </IconButton>
+  </Tooltip>
+);
 
 export default Header;

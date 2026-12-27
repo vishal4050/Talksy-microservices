@@ -5,17 +5,29 @@ import React, {
   useState,
   useMemo,
 } from "react";
-import AppLayout from "../components/layout/AppLayout";
-import { Alert, Button, IconButton, Skeleton, Stack, Tooltip } from "@mui/material";
-import { grayColor, orange } from "../constants/color";
+import {
+  Alert,
+  Box,
+  Button,
+  IconButton,
+  Skeleton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import moment from "moment";
 import {
   AttachFile as AttachFileIcon,
+  KeyboardBackspace as BackIcon,
+  Info as InfoIcon,
   Lock as LockIcon,
   Send as SendIcon,
 } from "@mui/icons-material";
 import { InputBox } from "../components/styles/StyledComponents";
 import FileMenu from "../components/dialogs/FileMenu";
 import SecurityDialog from "../components/dialogs/SecurityDialog";
+import AvatarCard from "../components/shared/AvatarCard";
+import EmptyState from "../components/shared/EmptyState";
 import MessageComponent from "../components/shared/MessageComponent";
 import { getSocket } from "../socket";
 import {
@@ -27,6 +39,7 @@ import {
 import {
   useChatDetailsQuery,
   useGetMessagesQuery,
+  useLazyGetMessagesQuery,
   useSendAttachmentsMutation,
 } from "../redux/api/api";
 import { useErrors, useSocketEvents } from "../hooks/hook";
@@ -36,7 +49,7 @@ import toast from "react-hot-toast";
 import { setIsFileMenu } from "../redux/reducers/misc";
 import { removeNewMessagesAlert } from "../redux/reducers/chat";
 import { TypingLoader } from "../components/layout/Loaders";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { acceptMembers, encryptForChat, findNewMembers } from "../crypto/account";
 import { encryptFile } from "../crypto/envelope";
 import { useDecryptedMessages } from "../hooks/useDecryptedMessages";
@@ -44,7 +57,7 @@ import { useDecryptedMessages } from "../hooks/useDecryptedMessages";
 const MAX_TEXT = 4000;
 const MAX_FILE_MB = 5;
 
-const Chat = ({ chatId, user }) => {
+const Chat = ({ chatId, user, onlineUsers }) => {
   const socket = getSocket();
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -67,6 +80,7 @@ const Chat = ({ chatId, user }) => {
   );
   const [sendAttachments] = useSendAttachmentsMutation();
   const oldMessagesChunk = useGetMessagesQuery({ chatId, page });
+  const [loadMessages] = useLazyGetMessagesQuery();
 
   const { data: oldMessages } = useInfiniteScrollTop(
     containerRef,
@@ -77,9 +91,13 @@ const Chat = ({ chatId, user }) => {
     oldMessagesChunk.data?.messages
   );
 
+  // Deleted, or this person was removed from it.
+  const isGone = [chatDetails, oldMessagesChunk].some(
+    ({ isError, error }) => isError && [403, 404].includes(error?.status)
+  );
   const errors = [
-    { isError: chatDetails.isError, error: chatDetails.error },
-    { isError: oldMessagesChunk.isError, error: oldMessagesChunk.error },
+    { isError: chatDetails.isError && !isGone, error: chatDetails.error },
+    { isError: oldMessagesChunk.isError && !isGone, error: oldMessagesChunk.error },
   ];
 
   // currentData, because data can still hold the answer for another chat.
@@ -120,6 +138,12 @@ const Chat = ({ chatId, user }) => {
     return encryptForChat(chatId, current.members, body);
   };
 
+  const stopTyping = () => {
+    clearTimeout(typingTimeout.current);
+    socket.emit(STOP_TYPING, { chatId });
+    setIamTyping(false);
+  };
+
   const messageOnChange = (e) => {
     setMessage(e.target.value);
     if (!IamTyping) {
@@ -127,10 +151,7 @@ const Chat = ({ chatId, user }) => {
       setIamTyping(true);
     }
     if (typingTimeout.current) clearTimeout(typingTimeout.current);
-    typingTimeout.current = setTimeout(() => {
-      socket.emit(STOP_TYPING, { chatId });
-      setIamTyping(false);
-    }, 2000);
+    typingTimeout.current = setTimeout(stopTyping, 2000);
   };
 
   const handleFileOpen = (e) => {
@@ -155,6 +176,7 @@ const Chat = ({ chatId, user }) => {
         throw new Error(reply.message || "Message not sent");
       }
       setMessage("");
+      stopTyping();
     } catch (error) {
       toast.error(error.message || "Message not sent");
     } finally {
@@ -187,14 +209,15 @@ const Chat = ({ chatId, user }) => {
   }, [chatId]);
 
   useEffect(() => {
-    if (chatDetails.isError) return navigate("/");
-  }, [chatDetails.isError]);
+    if (isGone) navigate("/", { replace: true });
+  }, [isGone, navigate]);
 
   const newMessagesListener = useCallback(
     (data) => {
       if (data.chatId !== chatId) return;
 
       setMessages((prev) => [...prev, { ...data.message, live: true }]);
+      setUserTyping(false);
     },
     [chatId]
   );
@@ -230,7 +253,16 @@ const Chat = ({ chatId, user }) => {
     [chatId]
   );
 
+  // Messages sent while the connection was lost never arrive over the socket.
+  // "catchUp" keeps this answer apart from the first page loaded above, and
+  // messages that are already on the page are dropped by useDecryptedMessages.
+  const reconnectListener = useCallback(async () => {
+    const { data } = await loadMessages({ chatId, page: 1, catchUp: true });
+    if (data) setMessages((prev) => [...prev, ...data.messages]);
+  }, [chatId, loadMessages]);
+
   const eventHandler = {
+    connect: reconnectListener,
     [ALERT]: alertListener,
     [NEW_MESSAGE]: newMessagesListener,
     [START_TYPING]: startTypingListener,
@@ -248,34 +280,124 @@ const Chat = ({ chatId, user }) => {
 
   // Stay at the newest message, unless older pages are being read.
   useEffect(() => {
-    if (page === 1) bottomRef.current?.scrollIntoView();
+    if (page === 1) bottomRef.current?.scrollIntoView({ block: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allMessages]);
 
+  const isOnline = others.some(({ _id }) => onlineUsers.includes(_id));
+  const title = chat && (chat.groupChat ? chat.name : others[0]?.name);
+  const status = userTyping
+    ? "Typing..."
+    : chat?.groupChat
+      ? `${members.length} members`
+      : isOnline
+        ? "Online"
+        : "Offline";
+  const picture = chat && (
+    <AvatarCard
+      avatar={(chat.groupChat ? members : others).map(({ avatar }) => avatar)}
+      name={title}
+      isOnline={!chat.groupChat && isOnline}
+      size={42}
+    />
+  );
+
   return (
-    <>
+    <Stack height="100%" bgcolor="background.default">
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.5}
+        px={2}
+        py={1}
+        minHeight={60}
+        bgcolor="background.paper"
+        borderBottom={1}
+        borderColor="divider"
+      >
+        <IconButton
+          component={Link}
+          to="/"
+          edge="start"
+          aria-label="Back to chats"
+          sx={{ display: { md: "none" } }}
+        >
+          <BackIcon />
+        </IconButton>
+
+        {chat ? (
+          <>
+            {picture}
+            <Box flex={1} minWidth={0}>
+              <Typography fontWeight={700} noWrap>
+                {title}
+              </Typography>
+              <Typography variant="body2" color={userTyping ? "primary" : "text.secondary"} noWrap>
+                {status}
+              </Typography>
+            </Box>
+            <Tooltip title="End-to-end encrypted. Click to verify">
+              <IconButton onClick={() => setIsSecurityOpen(true)} aria-label="Verify encryption">
+                <LockIcon />
+              </IconButton>
+            </Tooltip>
+            {chat.groupChat && (
+              <Tooltip title="Group details">
+                <IconButton
+                  component={Link}
+                  to={`/groups?group=${chatId}`}
+                  aria-label="Group details"
+                >
+                  <InfoIcon />
+                </IconButton>
+              </Tooltip>
+            )}
+          </>
+        ) : (
+          <Skeleton width="10rem" height={32} />
+        )}
+      </Stack>
+
       <Stack
         ref={containerRef}
-        boxSizing={"border-box"}
-        padding={"1rem"}
-        spacing={"1rem"}
-        bgcolor={grayColor}
-        height={"90%"}
-        sx={{
-          overflowX: "hidden",
-          overflowY: "auto",
-        }}
+        flex={1}
+        minHeight={0}
+        p={2}
+        spacing={0.75}
+        sx={{ overflowX: "hidden", overflowY: "auto" }}
       >
-        {chatDetails.isLoading && <Skeleton />}
+        {oldMessagesChunk.isSuccess && !allMessages.length && (
+          <EmptyState title="No messages yet" text="Say hello to start the conversation." />
+        )}
 
-        {allMessages.map(({ message, body }) => (
-          <MessageComponent
-            key={message._id}
-            message={message}
-            body={body}
-            user={user}
-          />
-        ))}
+        {allMessages.map(({ message, body }, index) => {
+          const previous = allMessages[index - 1]?.message;
+          const isNewDay =
+            !previous || !moment(previous.createdAt).isSame(message.createdAt, "day");
+          return (
+            <React.Fragment key={message._id}>
+              {isNewDay && (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  textAlign="center"
+                  fontWeight={600}
+                  py={1}
+                >
+                  {dayName(message.createdAt)}
+                </Typography>
+              )}
+              <MessageComponent
+                message={message}
+                body={body}
+                user={user}
+                showSender={
+                  chat?.groupChat && (isNewDay || previous.sender._id !== message.sender._id)
+                }
+              />
+            </React.Fragment>
+          );
+        })}
 
         {newMembers.length > 0 && (
           <Alert
@@ -295,72 +417,69 @@ const Chat = ({ chatId, user }) => {
         <div ref={bottomRef} />
       </Stack>
 
-      <form
-        style={{
-          height: "10%",
-        }}
+      <Stack
+        component="form"
         onSubmit={submitHandler}
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        p={1.5}
+        bgcolor="background.paper"
+        borderTop={1}
+        borderColor="divider"
       >
-        <Stack
-          direction={"row"}
-          height={"100%"}
-          padding={"1rem"}
-          alignItems={"center"}
-          position={"relative"}
-        >
-          <IconButton
-            sx={{
-              position: "absolute",
-              left: "1.5rem",
-              rotate: "30deg",
-            }}
-            onClick={handleFileOpen}
-          >
+        <Tooltip title="Send files">
+          <IconButton onClick={handleFileOpen} aria-label="Send files">
             <AttachFileIcon />
           </IconButton>
+        </Tooltip>
 
-          <InputBox
-            placeholder="Type Message Here..."
-            maxLength={MAX_TEXT}
-            value={message}
-            onChange={messageOnChange}
-          />
+        <InputBox
+          autoFocus
+          placeholder="Write a message"
+          aria-label="Message"
+          maxLength={MAX_TEXT}
+          value={message}
+          onChange={messageOnChange}
+        />
 
-          <Tooltip title="End-to-end encrypted. Click to verify">
-            <IconButton
-              onClick={() => setIsSecurityOpen(true)}
-              aria-label="Verify encryption"
-            >
-              <LockIcon />
-            </IconButton>
-          </Tooltip>
-
-          <IconButton
-            type="submit"
-            disabled={isSending}
-            sx={{
-              rotate: "-30deg",
-              bgcolor: orange,
-              color: "white",
-              marginLeft: "1rem",
-              padding: "0.5rem",
-              "&:hover": {
-                bgcolor: "error.dark",
-              },
-            }}
-          >
-            <SendIcon />
-          </IconButton>
-        </Stack>
-      </form>
+        <IconButton
+          type="submit"
+          aria-label="Send"
+          disabled={isSending || !message.trim()}
+          sx={{
+            bgcolor: "primary.main",
+            color: "white",
+            "&:hover": { bgcolor: "primary.dark" },
+            "&.Mui-disabled": { bgcolor: "divider" },
+          }}
+        >
+          <SendIcon fontSize="small" />
+        </IconButton>
+      </Stack>
 
       <FileMenu anchorE1={fileMenuAnchor} onSend={sendFiles} />
 
       {isSecurityOpen && (
         <SecurityDialog members={others} onClose={() => setIsSecurityOpen(false)} />
       )}
-    </>
+    </Stack>
   );
 };
 
-export default AppLayout()(Chat);
+const dayName = (date) =>
+  moment(date).calendar({
+    sameDay: "[Today]",
+    lastDay: "[Yesterday]",
+    lastWeek: "dddd",
+    sameElse: "D MMMM YYYY",
+  });
+
+// The key gives each chat a fresh page: nothing from the previous chat, above
+// all its member list, can be reused by mistake.
+const ChatPage = () => {
+  const { chatId } = useParams();
+  return <Chat key={chatId} chatId={chatId} {...useOutletContext()} />;
+};
+
+export default ChatPage;

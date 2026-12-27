@@ -1,9 +1,9 @@
 import { createSlice } from "@reduxjs/toolkit";
 import { getOrSaveFromStorage } from "../../lib/features";
 import { NEW_MESSAGE_ALERT } from "../../constants/events";
+import { userNotExists } from "./auth";
 
 const initialState = {
-  notificationCount: 0,
   newMessagesAlert: getOrSaveFromStorage({
     key: NEW_MESSAGE_ALERT,
     get: true,
@@ -19,13 +19,6 @@ const chatSlice = createSlice({
   name: "chat",
   initialState,
   reducers: {
-    incrementNotification: (state) => {
-      state.notificationCount += 1;
-    },
-    resetNotificationCount: (state) => {
-      state.notificationCount = 0;
-    },
-
     setNewMessagesAlert: (state, action) => {
       const chatId = action.payload.chatId;
 
@@ -49,12 +42,16 @@ const chatSlice = createSlice({
       );
     },
   },
+  // The next person to log in must not see this one's unread counts.
+  extraReducers: (builder) => {
+    builder.addCase(userNotExists, (state) => {
+      state.newMessagesAlert = [];
+    });
+  },
 });
 
 export default chatSlice;
 export const {
-  incrementNotification,
-  resetNotificationCount,
   setNewMessagesAlert,
   removeNewMessagesAlert,
 } = chatSlice.actions;

@@ -4,7 +4,7 @@ import { server } from "../../constants/config";
 const api = createApi({
   reducerPath: "api",
   baseQuery: fetchBaseQuery({ baseUrl: `${server}/api/v1/` }),
-  tagTypes: ["Chat", "User", "Message"],
+  tagTypes: ["Chat", "User", "Request"],
 
   endpoints: (builder) => ({
     myChats: builder.query({
@@ -38,7 +38,7 @@ const api = createApi({
         url: `user/notifications`,
         credentials: "include",
       }),
-      keepUnusedDataFor: 0,
+      providesTags: ["Request"],
     }),
 
     acceptFriendRequest: builder.mutation({
@@ -48,7 +48,7 @@ const api = createApi({
         credentials: "include",
         body: data,
       }),
-      invalidatesTags: ["Chat"],
+      invalidatesTags: ["Chat", "Request", "User"],
     }),
 
     chatDetails: builder.query({
@@ -81,14 +81,6 @@ const api = createApi({
         credentials: "include",
         body: data,
       }),
-    }),
-
-    myGroups: builder.query({
-      query: () => ({
-        url: "chat/my/groups",
-        credentials: "include",
-      }),
-      providesTags: ["Chat"],
     }),
 
     availableFriends: builder.query({
@@ -167,14 +159,14 @@ const api = createApi({
 export default api;
 export const {
   useMyChatsQuery,
-  useLazySearchUserQuery,
+  useSearchUserQuery,
   useSendFriendRequestMutation,
   useGetNotificationsQuery,
   useAcceptFriendRequestMutation,
   useChatDetailsQuery,
   useGetMessagesQuery,
+  useLazyGetMessagesQuery,
   useSendAttachmentsMutation,
-  useMyGroupsQuery,
   useAvailableFriendsQuery,
   useNewGroupMutation,
   useRenameGroupMutation,

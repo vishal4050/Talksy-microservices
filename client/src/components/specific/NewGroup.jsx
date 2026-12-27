@@ -1,119 +1,82 @@
-import { useInputValidation } from "6pp";
 import {
   Button,
   Dialog,
+  DialogActions,
+  DialogContent,
   DialogTitle,
-  Skeleton,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
 import React, { useState } from "react";
-import UserItem from "../shared/UserItem";
-import { useDispatch, useSelector } from "react-redux";
-import {
-  useAvailableFriendsQuery,
-  useNewGroupMutation,
-} from "../../redux/api/api";
+import { useDispatch } from "react-redux";
 import { useAsyncMutation, useErrors } from "../../hooks/hook";
+import { useAvailableFriendsQuery, useNewGroupMutation } from "../../redux/api/api";
 import { setIsNewGroup } from "../../redux/reducers/misc";
-import toast from "react-hot-toast";
+import FriendPicker from "../shared/FriendPicker";
+
+const MIN_FRIENDS = 2; // you are the third member
+const MAX_NAME = 110;
 
 const NewGroup = () => {
-  const { isNewGroup } = useSelector((state) => state.misc);
   const dispatch = useDispatch();
-
   const { isError, isLoading, error, data } = useAvailableFriendsQuery();
-  const [newGroup, isLoadingNewGroup] = useAsyncMutation(useNewGroupMutation);
+  const [newGroup, isCreating] = useAsyncMutation(useNewGroupMutation);
+  const [name, setName] = useState("");
+  const [selected, setSelected] = useState([]);
 
-  const groupName = useInputValidation("");
+  useErrors([{ isError, error }]);
 
-  const [selectedMembers, setSelectedMembers] = useState([]);
+  const closeHandler = () => dispatch(setIsNewGroup(false));
 
-  const errors = [
-    {
-      isError,
-      error,
-    },
-  ];
-
-  useErrors(errors);
-
-  const selectMemberHandler = (id) => {
-    setSelectedMembers((prev) =>
-      prev.includes(id)
-        ? prev.filter((currElement) => currElement !== id)
-        : [...prev, id]
-    );
+  const submitHandler = async (e) => {
+    e.preventDefault();
+    const done = await newGroup("Creating group...", { name: name.trim(), members: selected });
+    if (done) closeHandler();
   };
 
-  const submitHandler = () => {
-    if (!groupName.value) return toast.error("Group name is required");
-
-    if (selectedMembers.length < 2)
-      return toast.error("Please Select Atleast 3 Members");
-
-    newGroup("Creating New Group...", {
-      name: groupName.value,
-      members: selectedMembers,
-    });
-
-    closeHandler();
-  };
-
-  const closeHandler = () => {
-    dispatch(setIsNewGroup(false));
-  };
+  const missing = MIN_FRIENDS - selected.length;
 
   return (
-    <Dialog onClose={closeHandler} open={isNewGroup}>
-      <Stack p={{ xs: "1rem", sm: "3rem" }} width={"25rem"} spacing={"2rem"}>
-        <DialogTitle textAlign={"center"} variant="h4">
-          New Group
-        </DialogTitle>
-
-        <TextField
-          label="Group Name"
-          value={groupName.value}
-          onChange={groupName.changeHandler}
-        />
-
-        <Typography variant="body1">Members</Typography>
-
-        <Stack>
-          {isLoading ? (
-            <Skeleton />
-          ) : (
-            data?.friends?.map((i) => (
-              <UserItem
-                user={i}
-                key={i._id}
-                handler={selectMemberHandler}
-                isAdded={selectedMembers.includes(i._id)}
-              />
-            ))
-          )}
-        </Stack>
-
-        <Stack direction={"row"} justifyContent={"space-evenly"}>
-          <Button
-            variant="text"
-            color="error"
-            size="large"
-            onClick={closeHandler}
-          >
+    <Dialog open onClose={closeHandler} maxWidth="xs" fullWidth>
+      <form onSubmit={submitHandler}>
+        <DialogTitle>New group</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} pt={1}>
+            <TextField
+              autoFocus
+              label="Group name"
+              value={name}
+              inputProps={{ maxLength: MAX_NAME }}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <FriendPicker
+              friends={data?.friends}
+              isLoading={isLoading}
+              selected={selected}
+              onChange={setSelected}
+              emptyText="You need at least two friends to start a group. Find people first."
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ p: 2 }}>
+          <Typography variant="caption" color="text.secondary" flex={1} pl={1}>
+            {missing > 0
+              ? `Pick ${missing} more ${missing === 1 ? "friend" : "friends"}`
+              : `${selected.length + 1} members, including you`}
+          </Typography>
+          <Button color="inherit" onClick={closeHandler}>
             Cancel
           </Button>
           <Button
+            type="submit"
             variant="contained"
-            size="large"
-            onClick={submitHandler}
-            disabled={isLoadingNewGroup}
+            disabled={isCreating || missing > 0 || !name.trim()}
           >
             Create
           </Button>
-        </Stack>
-      </Stack>
+        </DialogActions>
+      </form>
     </Dialog>
   );
 };

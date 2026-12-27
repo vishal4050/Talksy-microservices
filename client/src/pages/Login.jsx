@@ -1,14 +1,18 @@
 import { useFileHandler, useInputValidation } from "6pp";
-import {InputAdornment} from "@mui/material"
-import { CameraAlt as CameraAltIcon } from "@mui/icons-material";
-import { Visibility, VisibilityOff } from '@mui/icons-material';
+import {
+  CameraAlt as CameraAltIcon,
+  Visibility,
+  VisibilityOff,
+} from "@mui/icons-material";
 import {
   Avatar,
+  Box,
   Button,
-  Container,
   IconButton,
-  Paper,
+  InputAdornment,
   Stack,
+  Tab,
+  Tabs,
   TextField,
   Typography,
 } from "@mui/material";
@@ -24,6 +28,7 @@ import { usernameValidator } from "../utils/validators";
 import { unlockAccount } from "../crypto/account";
 import { createIdentity, deriveSecrets, MIN_PASSWORD } from "../crypto/keys";
 import { cleanAvatar } from "../utils/avatar";
+import Logo from "../components/shared/Logo";
 import UpgradeAccount from "../components/auth/UpgradeAccount";
 
 const Login = () => {
@@ -31,9 +36,6 @@ const Login = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isUpgrade, setIsUpgrade] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-
-
-  const toggleLogin = () => setIsLogin((prev) => !prev);
 
   const name = useInputValidation("");
   const bio = useInputValidation("");
@@ -127,270 +129,143 @@ const Login = () => {
     }
   };
 
+  const fields = (
+    <>
+      <TextField
+        required
+        fullWidth
+        label="Username"
+        autoComplete="username"
+        value={username.value}
+        onChange={username.changeHandler}
+        error={!isLogin && Boolean(username.error)}
+        helperText={!isLogin && username.error}
+      />
+      <TextField
+        required
+        fullWidth
+        label="Password"
+        type={showPassword ? "text" : "password"}
+        autoComplete={isLogin ? "current-password" : "new-password"}
+        value={password.value}
+        onChange={password.changeHandler}
+        helperText={
+          !isLogin &&
+          `At least ${MIN_PASSWORD} characters. It also unlocks your messages. Nobody can reset it, so write it down.`
+        }
+        InputProps={{
+          endAdornment: (
+            <InputAdornment position="end">
+              <IconButton
+                onClick={togglePasswordVisibility}
+                edge="end"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? <VisibilityOff /> : <Visibility />}
+              </IconButton>
+            </InputAdornment>
+          ),
+        }}
+      />
+    </>
+  );
+
   return (
-    <div
-      style={{
-         backgroundImage: bgGradient,
-        overflowY:"auto"
-   
-   
+    <Box
+      component="main"
+      sx={{
+        minHeight: "100dvh",
+        display: "grid",
+        gridTemplateColumns: { md: "1fr 1fr" },
+        gridTemplateRows: { xs: "auto 1fr", md: "1fr" },
       }}
     >
-      <Container
-        component={"main"}
-        maxWidth="xs"
-        sx={{
-          height: "100vh",
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-        }}
+      <Stack
+        justifyContent="center"
+        spacing={2}
+        sx={{ backgroundImage: bgGradient, color: "white", p: { xs: 3, md: 8 } }}
       >
-        <Paper
-          elevation={3}
-          sx={{
-            padding: 4,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            mt:"2rem"
-          }}
+        <Logo size={44} />
+        <Typography
+          sx={{ display: { xs: "none", md: "block" }, fontSize: "1.25rem", maxWidth: "26rem" }}
         >
+          Chat with friends and groups. Only the people in a chat can read it.
+        </Typography>
+      </Stack>
+
+      <Stack alignItems="center" justifyContent="center" p={3} bgcolor="background.paper">
+        <Box width="100%" maxWidth="24rem">
           {isUpgrade ? (
             <UpgradeAccount onBack={() => setIsUpgrade(false)} />
-          ) : isLogin ? (
-            <>
-              <Typography variant="h5">Login</Typography>
-              <form
-                style={{
-                  width: "100%",
-                  marginTop: "1rem",
-                }}
-                onSubmit={handleLogin}
-              >
-                <TextField
-                  required
-                  fullWidth
-                  label="Username"
-                  margin="normal"
-                  variant="outlined"
-                  value={username.value}
-                  onChange={username.changeHandler}
-                />
-
-                <TextField
-                  required
-                  fullWidth
-                  label="Password"
-                  type={showPassword ? 'text' : 'password'}
-                  margin="normal"
-                  variant="outlined"
-                  value={password.value}
-                  onChange={password.changeHandler}
-                  InputProps={{
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <IconButton
-                          onClick={togglePasswordVisibility}
-                          edge="end"
-                          sx={{
-                            color: showPassword ? 'primary.main' : 'default',
-                          }}
-                        >
-                          {showPassword ? <VisibilityOff /> : <Visibility />}
-                        </IconButton>
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-
-                <Button
-                  sx={{
-                    marginTop: "1rem",
-                  }}
-                  variant="contained"
-                  color="primary"
-                  type="submit"
-                  fullWidth
-                  disabled={isLoading}
-                >
-                  Login
-                </Button>
-
-                <Typography textAlign={"center"} m={"1rem"}>
-                  OR
-                </Typography>
-
-                <Button
-                  disabled={isLoading}
-                  fullWidth
-                  variant="text"
-                  onClick={toggleLogin}
-                >
-                  Sign Up Instead
-                </Button>
-                <Button
-                  disabled={isLoading}
-                  fullWidth
-                  size="small"
-                  color="inherit"
-                  onClick={() => setIsUpgrade(true)}
-                >
-                  Account from the old Talksy?
-                </Button>
-              </form>
-            </>
           ) : (
             <>
-              <Typography variant="h5" mt={"2rem"}>Sign Up</Typography>
-              <form
-                style={{
-                  width: "100%",
-                  marginTop: "1rem",
-                  
-                }}
-                onSubmit={handleSignUp}
+              <Tabs
+                value={isLogin ? 0 : 1}
+                onChange={(_e, tab) => setIsLogin(tab === 0)}
+                variant="fullWidth"
+                sx={{ mb: 3 }}
               >
-                <Stack position={"relative"} width={"10rem"} margin={"auto"}>
-                  <Avatar
-                    sx={{
-                      width: "10rem",
-                      height: "10rem",
-                      objectFit: "contain",
-                    }}
-                    src={avatar.preview}
-                  />
+                <Tab label="Log in" disabled={isLoading} />
+                <Tab label="Sign up" disabled={isLoading} />
+              </Tabs>
 
-                  <IconButton
-                    sx={{
-                      position: "absolute",
-                      bottom: "0",
-                      right: "0",
-                      color: "white",
-                      bgcolor: "rgba(0,0,0,0.5)",
-                      ":hover": {
-                        bgcolor: "rgba(0,0,0,0.7)",
-                      },
-                    }}
-                    component="label"
-                  >
+              <form onSubmit={isLogin ? handleLogin : handleSignUp}>
+                <Stack spacing={2}>
+                  {!isLogin && (
                     <>
-                      <CameraAltIcon />
-                      <VisuallyHiddenInput
-                        type="file"
-                        onChange={avatar.changeHandler}
+                      <Stack direction="row" alignItems="center" spacing={2}>
+                        <Avatar src={avatar.preview} sx={{ width: 80, height: 80 }} />
+                        <Button component="label" variant="outlined" startIcon={<CameraAltIcon />}>
+                          {avatar.file ? "Change picture" : "Choose picture"}
+                          <VisuallyHiddenInput
+                            type="file"
+                            accept="image/*"
+                            onChange={avatar.changeHandler}
+                          />
+                        </Button>
+                      </Stack>
+                      {avatar.error && (
+                        <Typography color="error" variant="caption">
+                          {avatar.error}
+                        </Typography>
+                      )}
+                      <TextField
+                        required
+                        fullWidth
+                        label="Name"
+                        value={name.value}
+                        onChange={name.changeHandler}
+                      />
+                      <TextField
+                        required
+                        fullWidth
+                        label="Bio"
+                        value={bio.value}
+                        onChange={bio.changeHandler}
                       />
                     </>
-                  </IconButton>
+                  )}
+                  {fields}
+                  <Button type="submit" variant="contained" size="large" disabled={isLoading}>
+                    {isLogin ? "Log in" : "Sign up"}
+                  </Button>
+                  {isLogin && (
+                    <Button
+                      size="small"
+                      color="inherit"
+                      disabled={isLoading}
+                      onClick={() => setIsUpgrade(true)}
+                    >
+                      Account from the old Talksy?
+                    </Button>
+                  )}
                 </Stack>
-
-                {avatar.error && (
-                  <Typography
-                    m={"1rem auto"}
-                    width={"fit-content"}
-                    display={"block"}
-                    color="error"
-                    variant="caption"
-                  >
-                    {avatar.error}
-                  </Typography>
-                )}
-
-                <TextField
-                  required
-                  fullWidth
-                  label="Name"
-                  margin="normal"
-                  variant="outlined"
-                  value={name.value}
-                  onChange={name.changeHandler}
-                />
-
-                <TextField
-                  required
-                  fullWidth
-                  label="Bio"
-                  margin="normal"
-                  variant="outlined"
-                  value={bio.value}
-                  onChange={bio.changeHandler}
-                />
-                <TextField
-                  required
-                  fullWidth
-                  label="Username"
-                  margin="normal"
-                  variant="outlined"
-                  value={username.value}
-                  onChange={username.changeHandler}
-                />
-
-                {username.error && (
-                  <Typography color="error" variant="caption">
-                    {username.error}
-                  </Typography>
-                )}
-
-                <TextField
-                  required
-                  fullWidth
-                  label="Password"
-                  type={showPassword ? 'text' : 'password'}
-                  margin="normal"
-                  variant="outlined"
-                  value={password.value}
-                  onChange={password.changeHandler}
-                  InputProps={{
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <IconButton
-                          onClick={togglePasswordVisibility}
-                          edge="end"
-                          sx={{
-                            color: showPassword ? 'primary.main' : 'default',
-                          }}
-                        >
-                          {showPassword ? <VisibilityOff /> : <Visibility />}
-                        </IconButton>
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-                <Typography variant="caption" color="text.secondary">
-                  At least {MIN_PASSWORD} characters. Your password also unlocks
-                  your messages. Nobody can reset it, so write it down.
-                </Typography>
-                <Button
-                  sx={{
-                    marginTop: "1rem",
-                  }}
-                  variant="contained"
-                  color="primary"
-                  type="submit"
-                  fullWidth
-                  disabled={isLoading}
-                >
-                  Sign Up
-                </Button>
-
-                <Typography textAlign={"center"} m={"1rem"}>
-                  OR
-                </Typography>
-
-                <Button
-                  disabled={isLoading}
-                  fullWidth
-                  variant="text"
-                  onClick={toggleLogin}
-                >
-                  Login Instead
-                </Button>
               </form>
             </>
           )}
-        </Paper>
-      </Container>
-    </div>
+        </Box>
+      </Stack>
+    </Box>
   );
 };
 

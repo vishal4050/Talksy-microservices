@@ -1,86 +1,39 @@
-import { Grid, Skeleton, Stack } from "@mui/material";
+import { Box, Stack, keyframes } from "@mui/material";
 import React from "react";
-import { BouncingSkeleton } from "../styles/StyledComponents";
+import Logo from "../shared/Logo";
 
-const LayoutLoader = () => {
-  return (
-    <Grid container height={"calc(100vh - 4rem)"} spacing={"1rem"}>
-      <Grid
-        item
-        sm={4}
-        md={3}
+const pulse = keyframes`50% { opacity: 0.45; }`;
+const bounce = keyframes`30% { transform: translateY(-4px); }`;
+
+const LayoutLoader = () => (
+  <Stack height="100dvh" alignItems="center" justifyContent="center" role="status">
+    <Box sx={{ animation: `${pulse} 1.4s ease-in-out infinite` }}>
+      <Logo size={48} />
+    </Box>
+  </Stack>
+);
+
+const TypingLoader = () => (
+  <Stack
+    direction="row"
+    spacing={0.5}
+    role="status"
+    aria-label="Typing"
+    sx={{ alignSelf: "flex-start", bgcolor: "white", borderRadius: 1.6, px: 1.5, py: 1.25 }}
+  >
+    {[0, 1, 2].map((i) => (
+      <Box
+        key={i}
         sx={{
-          display: { xs: "none", sm: "block" },
-        }}
-        height={"100%"}
-      >
-        <Skeleton variant="rectangular" height={"100vh"} />
-      </Grid>
-      <Grid item xs={12} sm={8} md={5} lg={6} height={"100%"}>
-        <Stack spacing={"1rem"}>
-          {Array.from({ length: 10 }).map((_, index) => (
-            <Skeleton key={index} variant="rounded" height={"5rem"} />
-          ))}
-        </Stack>
-      </Grid>
-
-      <Grid
-        item
-        md={4}
-        lg={3}
-        height={"100%"}
-        sx={{
-          display: { xs: "none", md: "block" },
-        }}
-      >
-        <Skeleton variant="rectangular" height={"100vh"} />
-      </Grid>
-    </Grid>
-  );
-};
-
-const TypingLoader = () => {
-  return (
-    <Stack
-      spacing={"0.5rem"}
-      direction={"row"}
-      padding={"0.5rem"}
-      justifyContent={"center"}
-    >
-      <BouncingSkeleton
-        variant="circular"
-        width={15}
-        height={15}
-        style={{
-          animationDelay: "0.1s",
+          width: 7,
+          height: 7,
+          borderRadius: "50%",
+          bgcolor: "text.secondary",
+          animation: `${bounce} 1s ${i * 0.15}s infinite`,
         }}
       />
-      <BouncingSkeleton
-        variant="circular"
-        width={15}
-        height={15}
-        style={{
-          animationDelay: "0.2s",
-        }}
-      />
-      <BouncingSkeleton
-        variant="circular"
-        width={15}
-        height={15}
-        style={{
-          animationDelay: "0.4s",
-        }}
-      />
-      <BouncingSkeleton
-        variant="circular"
-        width={15}
-        height={15}
-        style={{
-          animationDelay: "0.6s",
-        }}
-      />
-    </Stack>
-  );
-};
+    ))}
+  </Stack>
+);
 
 export { TypingLoader, LayoutLoader };

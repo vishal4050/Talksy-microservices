@@ -1,423 +1,342 @@
 import {
-  Add as AddIcon,
+  KeyboardBackspace as BackIcon,
+  ChatBubble as ChatIcon,
   Delete as DeleteIcon,
-  Done as DoneIcon,
   Edit as EditIcon,
-  KeyboardBackspace as KeyboardBackspaceIcon,
-  Menu as MenuIcon,
+  ExitToApp as ExitToAppIcon,
+  PersonAdd as PersonAddIcon,
+  PersonRemove as PersonRemoveIcon,
 } from "@mui/icons-material";
 import {
-  Backdrop,
   Box,
   Button,
+  Chip,
   CircularProgress,
-  Drawer,
-  Grid,
   IconButton,
+  List,
+  Paper,
+  Skeleton,
   Stack,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
-import React, { Suspense, lazy, memo, useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { LayoutLoader } from "../components/layout/Loaders";
-import AvatarCard from "../components/shared/AvatarCard";
-import { Link } from "../components/styles/StyledComponents";
-import { bgGradient, matBlack } from "../constants/color";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
+import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
+import ConfirmDialog from "../components/dialogs/ConfirmDialog";
+import AvatarCard from "../components/shared/AvatarCard";
+import EmptyState from "../components/shared/EmptyState";
+import FilterField from "../components/shared/FilterField";
 import UserItem from "../components/shared/UserItem";
 import { useAsyncMutation, useErrors } from "../hooks/hook";
 import {
   useChatDetailsQuery,
   useDeleteChatMutation,
-  useMyGroupsQuery,
+  useLeaveGroupMutation,
   useRemoveGroupMemberMutation,
   useRenameGroupMutation,
 } from "../redux/api/api";
-import { setIsAddMember } from "../redux/reducers/misc";
+import { setIsAddMember, setIsNewGroup } from "../redux/reducers/misc";
 
-const ConfirmDeleteDialog = lazy(() =>
-  import("../components/dialogs/ConfirmDeleteDialog")
-);
-const AddMemberDialog = lazy(() =>
-  import("../components/dialogs/AddMemberDialog")
-);
+const AddMemberDialog = lazy(() => import("../components/dialogs/AddMemberDialog"));
+
+const MIN_MEMBERS = 3;
+const MAX_NAME = 110;
+const FILTER_FROM = 8; // shorter lists are read at a glance
 
 const Groups = () => {
   const chatId = useSearchParams()[0].get("group");
-  const navigate = useNavigate();
   const dispatch = useDispatch();
 
-  const { isAddMember } = useSelector((state) => state.misc);
-
-  const myGroups = useMyGroupsQuery("");
-
-  const groupDetails = useChatDetailsQuery(
-    { chatId, populate: true },
-    { skip: !chatId }
-  );
-
-  const [updateGroup, isLoadingGroupName] = useAsyncMutation(
-    useRenameGroupMutation
-  );
-
-  const [removeMember, isLoadingRemoveMember] = useAsyncMutation(
-    useRemoveGroupMemberMutation
-  );
-
-  const [deleteGroup, isLoadingDeleteGroup] = useAsyncMutation(
-    useDeleteChatMutation
-  );
-
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isEdit, setIsEdit] = useState(false);
-  const [confirmDeleteDialog, setConfirmDeleteDialog] = useState(false);
-
-  const [groupName, setGroupName] = useState("");
-  const [groupNameUpdatedValue, setGroupNameUpdatedValue] = useState("");
-
-  const [members, setMembers] = useState([]);
-
-  const errors = [
-    {
-      isError: myGroups.isError,
-      error: myGroups.error,
-    },
-    {
-      isError: groupDetails.isError,
-      error: groupDetails.error,
-    },
-  ];
-
-  useErrors(errors);
-
-  useEffect(() => {
-    const groupData = groupDetails.data;
-    if (groupData) {
-      setGroupName(groupData.chat.name);
-      setGroupNameUpdatedValue(groupData.chat.name);
-      setMembers(groupData.chat.members);
-    }
-
-    return () => {
-      setGroupName("");
-      setGroupNameUpdatedValue("");
-      setMembers([]);
-      setIsEdit(false);
-    };
-  }, [groupDetails.data]);
-
-  const navigateBack = () => {
-    navigate("/");
-  };
-
-  const handleMobile = () => {
-    setIsMobileMenuOpen((prev) => !prev);
-  };
-
-  const handleMobileClose = () => setIsMobileMenuOpen(false);
-
-  const updateGroupName = () => {
-    setIsEdit(false);
-    updateGroup("Updating Group Name...", {
-      chatId,
-      name: groupNameUpdatedValue,
-    });
-  };
-
-  const openConfirmDeleteHandler = () => {
-    setConfirmDeleteDialog(true);
-  };
-
-  const closeConfirmDeleteHandler = () => {
-    setConfirmDeleteDialog(false);
-  };
-
-  const openAddMemberHandler = () => {
-    dispatch(setIsAddMember(true));
-  };
-
-  const deleteHandler = () => {
-    deleteGroup("Deleting Group...", chatId);
-    closeConfirmDeleteHandler();
-    navigate("/groups");
-  };
-
-  const removeMemberHandler = (userId) => {
-    removeMember("Removing Member...", { chatId, userId });
-  };
-
-  useEffect(() => {
-    if (chatId) {
-      setGroupName(`Group Name ${chatId}`);
-      setGroupNameUpdatedValue(`Group Name ${chatId}`);
-    }
-
-    return () => {
-      setGroupName("");
-      setGroupNameUpdatedValue("");
-      setIsEdit(false);
-    };
-  }, [chatId]);
-
-  const IconBtns = (
-    <>
-      <Box
-        sx={{
-          display: {
-            xs: "block",
-            sm: "none",
-            position: "fixed",
-            right: "1rem",
-            top: "1rem",
-          },
-        }}
-      >
-        <IconButton onClick={handleMobile}>
-          <MenuIcon />
-        </IconButton>
-      </Box>
-
-      <Tooltip title="back">
-        <IconButton
-          sx={{
-            position: "absolute",
-            top: "2rem",
-            left: "2rem",
-            bgcolor: matBlack,
-            color: "white",
-            ":hover": {
-              bgcolor: "rgba(0,0,0,0.7)",
-            },
-          }}
-          onClick={navigateBack}
-        >
-          <KeyboardBackspaceIcon />
-        </IconButton>
-      </Tooltip>
-    </>
-  );
-
-  const GroupName = (
-    <Stack
-      direction={"row"}
-      alignItems={"center"}
-      justifyContent={"center"}
-      spacing={"1rem"}
-      padding={"3rem"}
-    >
-      {isEdit ? (
-        <>
-          <TextField
-            value={groupNameUpdatedValue}
-            onChange={(e) => setGroupNameUpdatedValue(e.target.value)}
-          />
-          <IconButton onClick={updateGroupName} disabled={isLoadingGroupName}>
-            <DoneIcon />
-          </IconButton>
-        </>
+  return (
+    <Box bgcolor="background.default" height="100%" sx={{ overflowY: "auto" }}>
+      {chatId ? (
+        // The key gives each group a fresh page, nothing carries over.
+        <GroupDetails key={chatId} chatId={chatId} />
       ) : (
-        <>
-          <Typography variant="h4">{groupName}</Typography>
-          <IconButton
-            disabled={isLoadingGroupName}
-            onClick={() => setIsEdit(true)}
-          >
-            <EditIcon />
-          </IconButton>
-        </>
+        <EmptyState
+          title="Your groups"
+          text="Pick a group to see who is in it, or start a new one with at least two friends."
+        >
+          <Button variant="contained" onClick={() => dispatch(setIsNewGroup(true))}>
+            New group
+          </Button>
+        </EmptyState>
       )}
-    </Stack>
-  );
-
-  const ButtonGroup = (
-    <Stack
-      direction={{
-        xs: "column-reverse",
-        sm: "row",
-      }}
-      spacing={"1rem"}
-      p={{
-        xs: "0",
-        sm: "1rem",
-        md: "1rem 4rem",
-      }}
-    >
-      <Button
-        size="large"
-        color="error"
-        startIcon={<DeleteIcon />}
-        onClick={openConfirmDeleteHandler}
-      >
-        Delete Group
-      </Button>
-      <Button
-        size="large"
-        variant="contained"
-        startIcon={<AddIcon />}
-        onClick={openAddMemberHandler}
-      >
-        Add Member
-      </Button>
-    </Stack>
-  );
-
-  return myGroups.isLoading ? (
-    <LayoutLoader />
-  ) : (
-    <Grid container height={"100vh"}>
-      <Grid
-        item
-        sx={{
-          display: {
-            xs: "none",
-            sm: "block",
-          },
-        }}
-        sm={4}
-      >
-        <GroupsList myGroups={myGroups?.data?.groups} chatId={chatId} />
-      </Grid>
-
-      <Grid
-        item
-        xs={12}
-        sm={8}
-        sx={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          position: "relative",
-          padding: "1rem 3rem",
-        }}
-      >
-        {IconBtns}
-
-        {groupName && (
-          <>
-            {GroupName}
-
-            <Typography
-              margin={"2rem"}
-              alignSelf={"flex-start"}
-              variant="body1"
-            >
-              Members
-            </Typography>
-
-            <Stack
-              maxWidth={"45rem"}
-              width={"100%"}
-              boxSizing={"border-box"}
-              padding={{
-                sm: "1rem",
-                xs: "0",
-                md: "1rem 4rem",
-              }}
-              spacing={"2rem"}
-              height={"50vh"}
-              overflow={"auto"}
-            >
-              {/* Members */}
-
-              {isLoadingRemoveMember ? (
-                <CircularProgress />
-              ) : (
-                members.map((i) => (
-                  <UserItem
-                    user={i}
-                    key={i._id}
-                    // isAdded
-                    styling={{
-                      boxShadow: "0 0 0.5rem  rgba(0,0,0,0.2)",
-                      padding: "1rem 2rem",
-                      borderRadius: "1rem",
-                    }}
-                    handler={removeMemberHandler}
-                  />
-                ))
-              )}
-            </Stack>
-
-            {ButtonGroup}
-          </>
-        )}
-      </Grid>
-
-      {isAddMember && (
-        <Suspense fallback={<Backdrop open />}>
-          <AddMemberDialog chatId={chatId} />
-        </Suspense>
-      )}
-
-      {confirmDeleteDialog && (
-        <Suspense fallback={<Backdrop open />}>
-          <ConfirmDeleteDialog
-            open={confirmDeleteDialog}
-            handleClose={closeConfirmDeleteHandler}
-            deleteHandler={deleteHandler}
-          />
-        </Suspense>
-      )}
-
-      <Drawer
-        sx={{
-          display: {
-            xs: "block",
-            sm: "none",
-          },
-        }}
-        open={isMobileMenuOpen}
-        onClose={handleMobileClose}
-      >
-        <GroupsList
-          w={"50vw"}
-          myGroups={myGroups?.data?.groups}
-          chatId={chatId}
-        />
-      </Drawer>
-    </Grid>
+    </Box>
   );
 };
 
-const GroupsList = ({ w = "100%", myGroups = [], chatId }) => (
-  <Stack
-    width={w}
-    sx={{
-      backgroundImage: bgGradient,
-      height: "100vh",
-      overflow: "auto",
-    }}
-  >
-    {myGroups.length > 0 ? (
-      myGroups.map((group) => (
-        <GroupListItem group={group} chatId={chatId} key={group._id} />
-      ))
-    ) : (
-      <Typography textAlign={"center"} padding="1rem">
-        No groups
-      </Typography>
-    )}
-  </Stack>
-);
+const GroupDetails = ({ chatId }) => {
+  const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const { user, onlineUsers } = useOutletContext();
+  const { isAddMember } = useSelector((state) => state.misc);
 
-const GroupListItem = memo(({ group, chatId }) => {
-  const { name, avatar, _id } = group;
+  const { data, isError, error } = useChatDetailsQuery({ chatId, populate: true });
+
+  const [removeMember, isRemoving] = useAsyncMutation(useRemoveGroupMemberMutation);
+  const [deleteGroup, isDeleting] = useAsyncMutation(useDeleteChatMutation);
+  const [leaveGroup, isLeaving] = useAsyncMutation(useLeaveGroupMutation);
+
+  const [filter, setFilter] = useState("");
+  const [removingId, setRemovingId] = useState("");
+  const [confirm, setConfirm] = useState(null);
+
+  // Deleted, or this person was removed from it.
+  const isGone = isError && [403, 404].includes(error?.status);
+  useErrors([{ isError: isError && !isGone, error }]);
+  useEffect(() => {
+    if (isGone) navigate("/groups", { replace: true });
+  }, [isGone, navigate]);
+
+  // An open dialog must not reappear in the next group.
+  useEffect(() => () => dispatch(setIsAddMember(false)), [dispatch]);
+
+  const chat = data?.chat;
+  if (!chat)
+    return (
+      <Stack maxWidth="44rem" mx="auto" p={3} spacing={2}>
+        <Skeleton variant="rounded" height={190} />
+        <Skeleton variant="rounded" height={260} />
+      </Stack>
+    );
+
+  const { members, name, creator } = chat;
+  const isAdmin = creator === user._id;
+  const onlineCount = members.filter(({ _id }) => onlineUsers.includes(_id)).length;
+  const shown = members.filter((member) =>
+    member.name.toLowerCase().includes(filter.trim().toLowerCase())
+  );
+  const canRemove = members.length > MIN_MEMBERS;
+
+  const leave = async () => {
+    if (await leaveGroup("Leaving group...", chatId)) navigate("/groups");
+  };
+  const remove = async () => {
+    if (await deleteGroup("Deleting group...", chatId)) navigate("/groups");
+  };
+  const removeOne = async (userId) => {
+    setRemovingId(userId);
+    await removeMember("Removing member...", { chatId, userId });
+    setRemovingId("");
+  };
 
   return (
-    <Link
-      to={`?group=${_id}`}
-      onClick={(e) => {
-        if (chatId === _id) e.preventDefault();
-      }}
-    >
-      <Stack direction={"row"} spacing={"1rem"} alignItems={"center"}>
-        <AvatarCard avatar={avatar} />
-        <Typography>{name}</Typography>
+    <Stack maxWidth="44rem" mx="auto" p={{ xs: 2, md: 3 }} spacing={2}>
+      <IconButton
+        component={Link}
+        to="/groups"
+        aria-label="Back to groups"
+        sx={{ display: { md: "none" }, alignSelf: "flex-start" }}
+      >
+        <BackIcon />
+      </IconButton>
+
+      <Paper variant="outlined" sx={{ p: 3, borderRadius: 1.6 }}>
+        <Stack direction={{ xs: "column", sm: "row" }} alignItems="center" spacing={2.5}>
+          <AvatarCard avatar={members.map(({ avatar }) => avatar)} name={name} size={88} />
+          <Box flex={1} minWidth={0} width="100%" textAlign={{ xs: "center", sm: "left" }}>
+            <GroupName chatId={chatId} name={name} canEdit={isAdmin} />
+            <Typography color="text.secondary">
+              {members.length} members
+              {onlineCount > 0 && `, ${onlineCount} online`}
+            </Typography>
+          </Box>
+          <Button
+            component={Link}
+            to={`/chat/${chatId}`}
+            variant="contained"
+            startIcon={<ChatIcon />}
+            sx={{ flexShrink: 0 }}
+          >
+            Open chat
+          </Button>
+        </Stack>
+      </Paper>
+
+      <Paper variant="outlined" sx={{ p: 2, borderRadius: 1.6 }}>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" px={1} pb={1}>
+          <Typography variant="h6" component="h2">
+            Members
+          </Typography>
+          {isAdmin && (
+            <Button startIcon={<PersonAddIcon />} onClick={() => dispatch(setIsAddMember(true))}>
+              Add members
+            </Button>
+          )}
+        </Stack>
+
+        {members.length >= FILTER_FROM && (
+          <FilterField label="Find a member" value={filter} onChange={setFilter} />
+        )}
+
+        <List disablePadding>
+          {shown.map((member) => {
+            const isMe = member._id === user._id;
+            const isOnline = onlineUsers.includes(member._id);
+            return (
+              <UserItem
+                key={member._id}
+                user={member}
+                isOnline={isOnline}
+                detail={isMe ? "You" : isOnline ? "Online" : "Offline"}
+              >
+                {member._id === creator && <Chip size="small" label="Admin" />}
+                {isAdmin && !isMe && (
+                  <Tooltip
+                    title={
+                      canRemove
+                        ? `Remove ${member.name}`
+                        : `A group needs at least ${MIN_MEMBERS} members`
+                    }
+                  >
+                    {/* A disabled button shows no tooltip, the span does. */}
+                    <span>
+                      <IconButton
+                        aria-label={`Remove ${member.name}`}
+                        disabled={!canRemove || isRemoving}
+                        onClick={() =>
+                          setConfirm({
+                            title: `Remove ${member.name}?`,
+                            text: "They can't read messages sent after this.",
+                            action: "Remove",
+                            onConfirm: () => removeOne(member._id),
+                          })
+                        }
+                      >
+                        {removingId === member._id ? (
+                          <CircularProgress size={20} />
+                        ) : (
+                          <PersonRemoveIcon fontSize="small" />
+                        )}
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                )}
+              </UserItem>
+            );
+          })}
+          {!shown.length && (
+            <Typography color="text.secondary" textAlign="center" py={2}>
+              No member matches “{filter}”
+            </Typography>
+          )}
+        </List>
+      </Paper>
+
+      <Stack direction="row" flexWrap="wrap" gap={1}>
+        <Tooltip
+          title={
+            members.length > MIN_MEMBERS
+              ? ""
+              : `You can't leave: a group needs at least ${MIN_MEMBERS} members`
+          }
+        >
+          <span>
+            <Button
+              color="inherit"
+              startIcon={<ExitToAppIcon />}
+              disabled={isLeaving || members.length <= MIN_MEMBERS}
+              onClick={() =>
+                setConfirm({
+                  title: `Leave ${name}?`,
+                  text: isAdmin
+                    ? "Another member becomes the admin. You will no longer get messages from this group."
+                    : "You will no longer get messages from this group.",
+                  action: "Leave group",
+                  onConfirm: leave,
+                })
+              }
+            >
+              Leave group
+            </Button>
+          </span>
+        </Tooltip>
+        {isAdmin && (
+          <Button
+            color="error"
+            startIcon={<DeleteIcon />}
+            disabled={isDeleting}
+            onClick={() =>
+              setConfirm({
+                title: `Delete ${name}?`,
+                text: "The group and all its messages are deleted for everyone. This can't be undone.",
+                action: "Delete group",
+                onConfirm: remove,
+              })
+            }
+          >
+            Delete group
+          </Button>
+        )}
       </Stack>
-    </Link>
+
+      {isAddMember && (
+        <Suspense fallback={null}>
+          <AddMemberDialog chatId={chatId} />
+        </Suspense>
+      )}
+      {confirm && <ConfirmDialog {...confirm} onClose={() => setConfirm(null)} />}
+    </Stack>
   );
-});
+};
+
+const GroupName = ({ chatId, name, canEdit }) => {
+  const [draft, setDraft] = useState(null); // null: not editing
+  const [renameGroup, isRenaming] = useAsyncMutation(useRenameGroupMutation);
+
+  const submitHandler = async (e) => {
+    e.preventDefault();
+    const next = draft.trim();
+    if (next === name) return setDraft(null);
+    if (await renameGroup("Renaming group...", { chatId, name: next })) setDraft(null);
+  };
+
+  if (draft === null)
+    return (
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent={{ xs: "center", sm: "flex-start" }}
+        spacing={0.5}
+      >
+        <Typography variant="h5" component="h1" sx={{ overflowWrap: "anywhere" }}>
+          {name}
+        </Typography>
+        {canEdit && (
+          <Tooltip title="Rename">
+            <IconButton size="small" aria-label="Rename group" onClick={() => setDraft(name)}>
+              <EditIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
+      </Stack>
+    );
+
+  return (
+    <form onSubmit={submitHandler}>
+      <TextField
+        autoFocus
+        fullWidth
+        size="small"
+        label="Group name"
+        value={draft}
+        inputProps={{ maxLength: MAX_NAME }}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && setDraft(null)}
+      />
+      <Stack direction="row" spacing={1} py={1}>
+        <Button size="small" type="submit" variant="contained" disabled={isRenaming || !draft.trim()}>
+          Save
+        </Button>
+        <Button size="small" color="inherit" onClick={() => setDraft(null)}>
+          Cancel
+        </Button>
+      </Stack>
+    </form>
+  );
+};
 
 export default Groups;

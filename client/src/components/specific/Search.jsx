@@ -1,87 +1,79 @@
-import { useInputValidation } from "6pp";
-import { Search as SearchIcon } from "@mui/icons-material";
-import {
-  Dialog,
-  DialogTitle,
-  InputAdornment,
-  List,
-  Stack,
-  TextField,
-} from "@mui/material";
+import { Check as CheckIcon, PersonAdd as PersonAddIcon } from "@mui/icons-material";
+import { Button, Dialog, DialogContent, DialogTitle, LinearProgress, List, Typography } from "@mui/material";
 import React, { useEffect, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
-import { useAsyncMutation } from "../../hooks/hook";
-import {
-  useLazySearchUserQuery,
-  useSendFriendRequestMutation,
-} from "../../redux/api/api";
+import { useDispatch } from "react-redux";
+import { useAsyncMutation, useErrors } from "../../hooks/hook";
+import { useSearchUserQuery, useSendFriendRequestMutation } from "../../redux/api/api";
 import { setIsSearch } from "../../redux/reducers/misc";
+import FilterField from "../shared/FilterField";
 import UserItem from "../shared/UserItem";
 
+const MIN_LETTERS = 2;
+
 const Search = () => {
-  const { isSearch } = useSelector((state) => state.misc);
-  const currentUserId = useSelector((state) => state.auth.user?._id); // Access current user ID from auth state
-
-  const [searchUser] = useLazySearchUserQuery();
-  const [sendFriendRequest, isLoadingSendFriendRequest] = useAsyncMutation(
-    useSendFriendRequestMutation
-  );
-
   const dispatch = useDispatch();
-  const search = useInputValidation("");
-  const [users, setUsers] = useState([]);
+  const [text, setText] = useState("");
+  const [name, setName] = useState("");
+  const [requested, setRequested] = useState([]);
+  const [sendFriendRequest, isSending] = useAsyncMutation(useSendFriendRequestMutation);
 
-  const addFriendHandler = async (id) => {
-    await sendFriendRequest("Sending friend request...", { userId: id });
+  // Search when the typing pauses.
+  useEffect(() => {
+    const timer = setTimeout(() => setName(text.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [text]);
+
+  const isTooShort = name.length < MIN_LETTERS;
+  // currentData belongs to this name, never to the one searched before.
+  const { currentData, isFetching, isError, error } = useSearchUserQuery(name, {
+    skip: isTooShort,
+    refetchOnMountOrArgChange: true,
+  });
+  useErrors([{ isError, error }]);
+  const users = (!isTooShort && currentData?.users) || [];
+
+  const addFriendHandler = async (userId) => {
+    const done = await sendFriendRequest("Sending friend request...", { userId });
+    if (done) setRequested((prev) => [...prev, userId]);
   };
 
-  const searchCloseHandler = () => dispatch(setIsSearch(false));
-
-  useEffect(() => {
-    const timeOutId = setTimeout(() => {
-      searchUser(search.value)
-        .then(({ data }) => setUsers(data?.users || []))
-        .catch((e) => console.log(e));
-    }, 1000);
-
-    return () => {
-      clearTimeout(timeOutId);
-    };
-  }, [search.value]);
-
   return (
-    <Dialog open={isSearch} onClose={searchCloseHandler}>
-      <Stack p={"2rem"} direction={"column"} width={"25rem"}>
-        <DialogTitle textAlign={"center"}>Find People</DialogTitle>
-        <TextField
-          label=""
-          placeholder="At least 2 letters of a name"
-          value={search.value}
-          onChange={search.changeHandler}
-          variant="outlined"
-          size="small"
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon />
-              </InputAdornment>
-            ),
-          }}
-        />
+    <Dialog open onClose={() => dispatch(setIsSearch(false))} maxWidth="xs" fullWidth>
+      <DialogTitle>Find people</DialogTitle>
+      <DialogContent sx={{ minHeight: "18rem" }}>
+        <FilterField autoFocus label="Search by name" value={text} onChange={setText} />
+        <LinearProgress sx={{ mt: 1, visibility: isFetching ? "visible" : "hidden" }} />
 
         <List>
-          {users
-            .filter((user) => user._id !== currentUserId) // Filter out the current user
-            .map((user) => (
-              <UserItem
-                user={user}
-                key={user._id}
-                handler={addFriendHandler}
-                handlerIsLoading={isLoadingSendFriendRequest}
-              />
-            ))}
+          {users.map((user) => (
+            <UserItem user={user} key={user._id}>
+              {requested.includes(user._id) ? (
+                <Button size="small" disabled startIcon={<CheckIcon />}>
+                  Requested
+                </Button>
+              ) : (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<PersonAddIcon />}
+                  disabled={isSending}
+                  onClick={() => addFriendHandler(user._id)}
+                >
+                  Add
+                </Button>
+              )}
+            </UserItem>
+          ))}
         </List>
-      </Stack>
+
+        {!users.length && !isFetching && (
+          <Typography color="text.secondary" textAlign="center">
+            {isTooShort
+              ? "Type at least 2 letters of a name."
+              : `Nobody new found for “${name}”. People you already chat with are not listed.`}
+          </Typography>
+        )}
+      </DialogContent>
     </Dialog>
   );
 };

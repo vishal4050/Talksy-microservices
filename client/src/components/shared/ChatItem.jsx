@@ -1,67 +1,62 @@
+import { MoreVert as MoreIcon } from "@mui/icons-material";
+import { Badge, Box, IconButton, ListItemButton, Typography } from "@mui/material";
 import React, { memo } from "react";
-import { Link } from "../styles/StyledComponents";
-import { Box, Stack, Typography } from "@mui/material";
+import { Link } from "react-router-dom";
 import AvatarCard from "./AvatarCard";
-import { motion } from "framer-motion";
 
-const ChatItem = ({
-  avatar = [],
-  name,
-  _id,
-  groupChat = false,
-  sameSender,
-  isOnline,
-  newMessageAlert,
-  index = 0,
-  handleDeleteChat,
-}) => {
+const ChatItem = ({ chat, to, isSelected, isOnline, unread = 0, onMenu }) => {
+  const { name, avatar, groupChat, members } = chat;
+  const detail = unread
+    ? `${unread} new ${unread === 1 ? "message" : "messages"}`
+    : groupChat
+      ? `${members.length + 1} members`
+      : isOnline
+        ? "Online"
+        : "Offline";
+
   return (
-    <Link
+    <Box
+      component="li"
       sx={{
-        padding: "0",
+        position: "relative",
+        "& .chat-menu": { opacity: { md: 0 } },
+        "&:hover .chat-menu, & .chat-menu:focus-visible": { opacity: 1 },
       }}
-      to={`/chat/${_id}`}
-      onContextMenu={(e) => handleDeleteChat(e, _id, groupChat)}
     >
-      <motion.div
-        initial={{ opacity: 0, y: "-100%" }}
-        whileInView={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.1 * index }}
-        style={{
-          display: "flex",
-          gap: "1rem",
-          alignItems: "center",
-          backgroundColor: sameSender ? "black" : "unset",
-          color: sameSender ? "white" : "unset",
-          position: "relative",
-          padding: "1rem",
-        }}
+      <ListItemButton
+        component={Link}
+        to={to}
+        selected={isSelected}
+        aria-current={isSelected ? "page" : undefined}
+        onContextMenu={(e) => onMenu(e, chat)}
+        sx={{ gap: 1.5, borderRadius: 1, py: 1, pr: 6 }}
       >
-        <AvatarCard avatar={avatar} />
-
-        <Stack>
-          <Typography>{name}</Typography>
-          {newMessageAlert && (
-            <Typography>{newMessageAlert.count} New Message</Typography>
-          )}
-        </Stack>
-
-        {isOnline && (
-          <Box
-            sx={{
-              width: "10px",
-              height: "10px",
-              borderRadius: "50%",
-              backgroundColor: "green",
-              position: "absolute",
-              top: "50%",
-              right: "1rem",
-              transform: "translateY(-50%)",
-            }}
-          />
-        )}
-      </motion.div>
-    </Link>
+        <AvatarCard avatar={avatar} name={name} isOnline={isOnline} size={46} />
+        <Box minWidth={0} flex={1}>
+          <Typography noWrap fontWeight={unread || isSelected ? 700 : 500}>
+            {name}
+          </Typography>
+          <Typography
+            noWrap
+            variant="body2"
+            color={unread ? "primary" : "text.secondary"}
+            fontWeight={unread ? 600 : 400}
+          >
+            {detail}
+          </Typography>
+        </Box>
+        <Badge badgeContent={unread} color="primary" sx={{ mr: 1 }} />
+      </ListItemButton>
+      <IconButton
+        className="chat-menu"
+        size="small"
+        aria-label={`Options for ${name}`}
+        onClick={(e) => onMenu(e, chat)}
+        sx={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)" }}
+      >
+        <MoreIcon fontSize="small" />
+      </IconButton>
+    </Box>
   );
 };
 
