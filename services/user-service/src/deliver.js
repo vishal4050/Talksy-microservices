@@ -7,14 +7,17 @@ import { logger } from "./clients.js";
 const smtpHost = env("SMTP_HOST", "").trim();
 const smtpPort = Number(env("SMTP_PORT", "587"));
 const smtpUser = env("SMTP_USER", "");
+const smtpPassword = env("SMTP_PASSWORD", "");
+// A user name without a password counts as not set up yet.
 const transport =
   smtpHost &&
+  (!smtpUser || smtpPassword) &&
   nodemailer.createTransport({
     host: smtpHost,
     port: smtpPort,
     secure: smtpPort === 465,
     requireTLS: isProduction,
-    auth: smtpUser ? { user: smtpUser, pass: env("SMTP_PASSWORD") } : undefined,
+    auth: smtpUser ? { user: smtpUser, pass: smtpPassword } : undefined,
     connectionTimeout: 10_000,
   });
 /** False in development without a mail server: emails are only printed. */
