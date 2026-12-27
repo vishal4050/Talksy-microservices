@@ -1,6 +1,43 @@
-# Talksy microservices
+# Talksy
 
-The [Talksy](https://github.com/vishal4050/Talksy) chat app, split into seven backend services. Messages and files are end-to-end encrypted: the server stores them but cannot read them.
+End-to-end encrypted chat for friends and groups. A React client talks to seven Node.js services through one gateway. Messages and files are encrypted in the browser, so the servers store them but cannot read them.
+
+![Node.js](https://img.shields.io/badge/Node.js-20.19+-339933?logo=nodedotjs&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![MongoDB](https://img.shields.io/badge/MongoDB-8-47A248?logo=mongodb&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+
+## Contents
+
+- [Features](#features)
+- [Architecture](#architecture)
+- [Quick start](#quick-start)
+- [Local development](#local-development)
+- [Configuration](#configuration)
+- [How it works](#how-it-works)
+- [API reference](#api-reference)
+- [Testing](#testing)
+- [Deployment](#deployment)
+- [Operations](#operations)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Migrating from the old Talksy](#migrating-from-the-old-talksy)
+- [Contributing](#contributing)
+
+## Features
+
+| Area | What users can do |
+| --- | --- |
+| Accounts | Sign up with email, phone number and a unique username, verified by a one-time code. Log in with email or phone |
+| Password reset | One-time code or link by email. A personal recovery code keeps old messages readable |
+| Chats | Private chats and groups of 3 to 100 people, typing indicator, online status, unread counts |
+| Messages | Edit for 15 minutes, delete for everyone for 2½ days, delete for yourself at any time |
+| Files | Images, audio, video and documents with a preview before sending, up to 5 files of 5 MB each |
+| Privacy | End-to-end encryption, security codes to verify a contact, email and phone number hidden from others |
+| Admin | Dashboard with users, chats and message statistics, never the content of messages |
+
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -19,96 +56,336 @@ flowchart LR
   redis -.events.-> realtime & media
 ```
 
-| Service | Job |
+| Service | Port | Responsibility | Data |
+| --- | --- | --- | --- |
+| `api-gateway` | 3000 | Only public entry point: sessions, CORS, rate limits, routing | Redis |
+| `user-service` | 4001 | Accounts, one-time codes, public keys, search, friend requests | MongoDB `talksy_users` |
+| `chat-service` | 4002 | Private chats, groups, members | MongoDB `talksy_chats` |
+| `message-service` | 4003 | Encrypted messages, editing, deleting | MongoDB `talksy_messages` |
+| `media-service` | 4004 | Avatars and encrypted files | Cloudinary, or disk |
+| `realtime-service` | 4005 | Socket.IO: live messages, typing, online status | Redis |
+| `admin-service` | 4006 | Admin login, data collected from the other services | Redis |
+
+**Design decisions**
+
+- **One database per service.** No service reads another one's data directly.
+- **HTTP for questions, events for news.** A service calls another when it needs an answer now, for example the members of a chat. Changes are published to Redis Streams.
+- **Events are not lost.** An event is confirmed only after it was handled. Failed ones are retried, and after 5 attempts moved to `talksy:events:dead`.
+- **One way in.** Services only accept requests that carry an internal key, which the gateway adds.
+
+**Technology**
+
+| Layer | Used |
 | --- | --- |
-| `api-gateway` | Only public entry point. Checks the login session, CORS, rate limits, forwards requests |
-| `user-service` | Sign up, login, public keys, profile, search, friend requests |
-| `chat-service` | Private chats, groups, members |
-| `message-service` | Encrypted messages and attachments |
-| `media-service` | Stores encrypted files and avatars in Cloudinary, or on disk if Cloudinary is not set up |
-| `realtime-service` | Socket.IO: live messages, typing, online status, alerts |
-| `admin-service` | Admin panel data, collected from the other services |
-| `packages/shared` | Code all services use: auth, errors, event bus, HTTP client |
+| Client | React 18, Vite, Material UI, Redux Toolkit Query, Socket.IO client, Web Crypto, Argon2id |
+| Services | Node.js (ES modules), Express, Mongoose, Socket.IO, ioredis |
+| Infrastructure | MongoDB, Redis, Docker Compose, nginx for the built client |
+| Optional | Cloudinary (files), any SMTP server (email), Twilio (SMS) |
 
-## Run it with Docker
+<details>
+<summary><b>Project structure</b></summary>
 
-You need Docker Desktop, and Node.js 20.19 or newer for the first command.
+```text
+.
+├── client/                  React app
+│   └── src/
+│       ├── components/      auth, dialogs, layout, shared, specific
+│       ├── crypto/          keys, message encryption, trust, recovery
+│       ├── pages/           login, chats, groups, admin
+│       └── redux/           API calls and state
+├── packages/shared/         auth, errors, event bus, logger, HTTP client, validation
+├── services/
+│   ├── api-gateway/
+│   ├── user-service/
+│   ├── chat-service/
+│   ├── message-service/
+│   ├── media-service/
+│   ├── realtime-service/
+│   └── admin-service/
+├── scripts/                 setup, smoke test, migration
+├── docker-compose.yml       everything, production-like
+├── docker-compose.dev.yml   opens MongoDB and Redis for local development
+└── Dockerfile               one image recipe for all services
+```
+
+</details>
+
+## Quick start
+
+The whole system in Docker, including MongoDB and Redis. You need [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Node.js](https://nodejs.org/) 20.19 or newer, and an email account that can send mail by SMTP.
+
+**1. Get the code and create the settings**
 
 ```bash
-npm run setup                # creates .env and client/.env with random secrets
+git clone https://github.com/vishal4050/Talksy-microservices.git
+cd Talksy-microservices
+npm run setup
+```
+
+`npm run setup` writes `.env` and `client/.env` with random secrets. It never overwrites existing files.
+
+**2. Set up email** in `.env`. Docker runs the services in production mode, where sign up needs a working mail server:
+
+```ini
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=you@gmail.com
+SMTP_PASSWORD=your-app-password
+```
+
+Gmail needs an [app password](https://myaccount.google.com/apppasswords) (16 letters), not your normal one. No mail server yet? Use [local development](#local-development), which prints the codes in the terminal.
+
+**3. Start it**
+
+```bash
 docker compose up --build
 ```
 
-Open http://localhost:5173. MongoDB and Redis are included.
+| Open | Address |
+| --- | --- |
+| App | http://localhost:5173 |
+| API | http://localhost:3000 |
+| Admin panel | http://localhost:5173/admin, the password is `ADMIN_SECRET_KEY` in `.env` |
 
-No Node.js? Copy `.env.example` to `.env` yourself and replace every `change_me_...` value: at least 24 random characters, and the same value wherever the same name appears.
+Stop with `docker compose down`. Your data stays in Docker volumes; `docker compose down -v` deletes it.
 
-## Run it without Docker for the services
+## Local development
+
+The services run directly with Node.js and restart when you change a file. Only MongoDB and Redis run in Docker.
 
 ```bash
 npm install
 npm install --prefix client
 npm run setup
-npm run infra                # MongoDB and Redis in Docker, or use your own
-npm run dev                  # all seven services
-npm run client               # in a second terminal
+npm run infra      # MongoDB and Redis
+npm run dev        # all seven services
+npm run client     # in a second terminal
 ```
 
-To use MongoDB Atlas or your own MongoDB, set `MONGO_URI` in `.env`. For your own Redis (6.2 or newer), set `REDIS_URL`.
+Open http://localhost:5173. Without mail settings, the one-time codes appear in the `npm run dev` terminal.
 
-Check that everything works: `npm run smoke`. It creates test users, so use it only on a development setup. It also uses up the login limit: wait 15 minutes before running it again.
+To use your own databases instead of `npm run infra`, set `MONGO_URI` and `REDIS_URL` (Redis 6.2 or newer) in `.env`.
 
-## Environment variables
+| Command | What it does |
+| --- | --- |
+| `npm run setup` | Creates `.env` files with random secrets |
+| `npm run infra` | Starts MongoDB and Redis in Docker |
+| `npm run dev` | Starts all services with automatic restart |
+| `npm run dev:user` | Starts one service (`gateway`, `user`, `chat`, `message`, `media`, `realtime`, `admin`) |
+| `npm run client` | Starts the React app |
+| `npm run smoke` | Tests a running system from outside |
+| `npm run migrate` | Copies data from the old Talksy |
+| `npm run build --prefix client` | Builds the client into `client/dist` |
 
-- `.env.example`: every backend setting, with explanations. This is the one you normally need.
-- `client/.env.example`: settings for the React app.
-- `services/*/.env.example`: only for deploying one service on its own.
+## Configuration
 
-### Email and text messages
+All backend settings are in `.env`. [`.env.example`](.env.example) explains every one. Services read it at startup, so restart them after a change.
 
-Sign up and "Forgot password?" send one-time codes. Set `SMTP_HOST`, `SMTP_USER` and `SMTP_PASSWORD` in `.env` to send them by email. Any mail provider works; with Gmail, use an [app password](https://myaccount.google.com/apppasswords). **Until then, `npm run dev` prints the codes in its terminal**, and in production (and Docker Compose) sign up does not work.
+| Variable | Needed | Meaning |
+| --- | --- | --- |
+| `INTERNAL_API_KEY` | Yes | Services trust each other with this key |
+| `ADMIN_SECRET_KEY` | Yes | Password of the admin panel |
+| `MONGO_URI`, `REDIS_URL` | Local development | Database addresses. Docker Compose sets its own |
+| `MONGO_PASSWORD`, `REDIS_PASSWORD` | Docker | Passwords of the included databases |
+| `CLIENT_URL` | Yes | Address of the web app. Other websites are refused |
+| `PUBLIC_API_URL` | Yes | Public address of the gateway. `https://` makes cookies HTTPS-only |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Production | Mail server for one-time codes |
+| `CLOUDINARY_...` | Recommended in production | File storage. Empty: files are saved on disk |
+| `TWILIO_...` | No | Verifies phone numbers by SMS |
+| `COOKIE_SAMESITE`, `TRUST_PROXY` | Depends on hosting | See [Deployment](#deployment) |
+| `AUTH_RATE_LIMIT`, `API_RATE_LIMIT` | No | Requests per IP address: 30 login attempts in 15 minutes, 600 requests a minute |
 
-When the server starts it says in the terminal whether email works.
+The client has one setting, `VITE_SERVER` in `client/.env`: the address of the gateway. It is built into the files, so changing it needs a new build. The `.env.example` files in `services/` are only for deploying one service on its own.
 
-Phone numbers are always asked for and can be used to log in. They are only checked with an SMS code, and used for password codes, if the `TWILIO_...` settings are filled in too.
+> Never commit `.env`. It is in `.gitignore`.
 
-The admin panel is at http://localhost:5173/admin. The password is `ADMIN_SECRET_KEY` in `.env`.
+## How it works
 
-## Bring over data from the old Talksy
+### Sending a message
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as Sender's browser
+  participant R as realtime-service
+  participant M as message-service
+  participant C as chat-service
+  participant S as Redis Streams
+  participant B as Receiver's browser
+  A->>A: Encrypt for each member and sign
+  A->>R: NEW_MESSAGE (through the gateway)
+  R->>M: Save this message
+  M->>C: Who is in this chat?
+  C-->>M: Members
+  M->>M: Check it is encrypted for exactly these people, save
+  M->>S: message.created
+  M-->>R: Saved
+  R-->>A: Sent
+  S->>R: message.created
+  R->>B: NEW_MESSAGE to every open tab
+  B->>B: Check signature and decrypt
+```
+
+Files take the same path, except that they are uploaded over HTTP and stored encrypted by `media-service`.
+
+### Signing up and logging in
+
+1. The user enters email, phone number and username. `user-service` sends a 6-digit code that works for 10 minutes.
+2. The browser creates the encryption keys and derives two keys from the password with Argon2id. One proves the login. The other encrypts a backup of the private keys and never leaves the browser.
+3. The server stores the account, the public keys and the encrypted backup. The login session is an HTTP-only cookie, and Redis holds only its hash.
+4. The user gets a recovery code, shown once.
+
+### Resetting a password
+
+| | With the recovery code | Without it |
+| --- | --- | --- |
+| Proof | The code is enough | One-time code or link by email or SMS |
+| Account, friends, groups | Stay | Stay |
+| Old messages | Stay readable | Can't be read any more |
+| Friends | Notice nothing | Must confirm the new security code |
+
+### Events
+
+| Event | Sent when | Handled by |
+| --- | --- | --- |
+| `friend.requested` | A friend request is sent | `realtime-service` |
+| `chat.created`, `chat.renamed` | A chat is created or renamed | `realtime-service` |
+| `chat.members_added`, `chat.member_removed`, `chat.member_left` | Group members change | `realtime-service` |
+| `chat.deleted` | A chat is deleted | `realtime-service`, `message-service` (deletes the messages) |
+| `message.created`, `message.edited`, `message.deleted`, `message.hidden` | A message changes | `realtime-service` |
+| `media.orphaned` | Files are no longer needed | `media-service` (deletes the files) |
+| `user.sessions_ended` | Logout or password change | `realtime-service` (disconnects at once) |
+| `user.keys_changed` | Password reset without a recovery code | `realtime-service` |
+
+If a service is down, it handles the waiting events when it is back.
+
+## API reference
+
+Every request goes to the gateway, `http://localhost:3000`. Requests and answers are JSON unless noted. Errors look like `{ "success": false, "message": "..." }`. "Session" means that the login cookie is needed.
+
+<details>
+<summary><b>Accounts</b>, <code>/api/v1/user</code></summary>
+
+| Method | Path | Session | Purpose |
+| --- | --- | --- | --- |
+| POST | `/signup-code` | | Send codes to a new email and phone number |
+| POST | `/new` | | Create an account (multipart, with avatar) |
+| POST | `/identify` | | Get the login ID for an email or phone number |
+| POST | `/login`, `/logout` | | Start or end a session |
+| POST | `/forgot`, `/forgot/verify` | | Send and check a reset code |
+| PUT | `/reset` | | New password without a recovery code |
+| POST, PUT | `/recover` | | New password with a recovery code |
+| POST | `/upgrade` | | Upgrade an account from the old Talksy |
+| GET | `/me` | Yes | Own profile |
+| PUT | `/username`, `/password`, `/recovery` | Yes | Change username, password or recovery code |
+| POST, PUT | `/contact-code`, `/contact` | Yes | Verify and save email and phone number |
+| POST | `/backup`, `/keys` | Yes | Own key backup, public keys of others |
+| GET | `/search?name=` | Yes | Find people by name or username |
+| PUT | `/sendrequest`, `/acceptrequest` | Yes | Send or answer a friend request |
+| GET | `/notifications`, `/friends` | Yes | Open requests, friends |
+
+</details>
+
+<details>
+<summary><b>Chats</b>, <code>/api/v1/chat</code></summary>
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/my`, `/my/groups` | All chats, groups I manage |
+| POST | `/new` | Create a group |
+| GET, PUT, DELETE | `/:id` | Details, rename, delete |
+| PUT | `/addmembers`, `/removemember` | Change members (group admin) |
+| DELETE | `/leave/:id` | Leave a group |
+
+All need a session.
+
+</details>
+
+<details>
+<summary><b>Messages</b>, <code>/api/v1/chat/message</code></summary>
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/:chatId?page=1` | 20 messages, newest page first |
+| POST | `/` | Send encrypted files (multipart) |
+| PUT | `/:messageId` | Edit |
+| DELETE | `/:messageId` | Delete for everyone |
+| PUT | `/:messageId/hide` | Delete for me |
+
+All need a session. Text messages are sent over the socket.
+
+</details>
+
+<details>
+<summary><b>Socket.IO events</b></summary>
+
+| Direction | Events |
+| --- | --- |
+| Client to server | `NEW_MESSAGE` (answered with success or an error), `START_TYPING`, `STOP_TYPING`, `GET_ONLINE_USERS` |
+| Server to client | `NEW_MESSAGE`, `NEW_MESSAGE_ALERT`, `MESSAGE_EDITED`, `MESSAGE_DELETED`, `MESSAGE_HIDDEN`, `START_TYPING`, `STOP_TYPING`, `ONLINE_USERS`, `PRESENCE`, `NEW_REQUEST`, `REFETCH_CHATS`, `ALERT`, `KEYS_CHANGED` |
+
+</details>
+
+<details>
+<summary><b>Admin</b>, <code>/api/v1/admin</code></summary>
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/verify`, `/logout` | Start or end an admin session (15 minutes) |
+| GET | `/stats`, `/users`, `/chats`, `/messages` | Dashboard data, without message content |
+
+</details>
+
+## Testing
 
 ```bash
-npm run migrate
+npm run infra
+npm run dev        # leave it running
+npm run smoke      # in a second terminal
 ```
 
-This copies users, friend requests, chats and messages from the old `Chattu` database into the three new ones. It only reads the old database and can be run more than once. If the old database is on another server, set `OLD_MONGO_URI` first.
+The smoke test signs up four throwaway users and checks the main features through the public API: login, live messages, encryption, groups, editing, deleting, password reset and access rules.
 
-Each user then opens **Account from the old Talksy?** on the login page once and chooses a new password. That creates their encryption keys. A new password is needed because the old one was known to the server.
+- Use it only on a development system, because it writes test data.
+- It needs access to Redis (`REDIS_URL`), where it stores its own sign up codes. `npm run infra` opens Redis to your computer. The full Docker Compose setup does not.
+- It uses up the login limit. Wait 15 minutes before you run it again.
 
-Old messages stay readable and are marked as not end-to-end encrypted: the old app encrypted them all with one key that everybody had.
+There are no unit tests or automatic builds (CI) yet.
 
-## How a message travels
+## Deployment
 
-1. The browser encrypts the message for each member and sends `NEW_MESSAGE` over the socket to `realtime-service`.
-2. `realtime-service` passes it to `message-service`, which asks `chat-service` for the members, checks that the message is encrypted for exactly these people, then saves it.
-3. `message-service` publishes `message.created` to Redis.
-4. `realtime-service` receives the event and sends it to every open tab of every member. Their browsers check the signature and decrypt it.
+`docker-compose.yml` is a good starting point for one server: the databases are not reachable from outside, containers are read-only and run without extra rights, and each service gets only the secrets it uses.
 
-Editing works the same way with `message.edited`. The sender can edit a message for 15 minutes (`EDIT_WINDOW_MS` in `message-service` and in `client/src/constants/config.js`). An edit is encrypted only for people who could already read the original.
+**Before going live**
 
-"Delete for everyone" (`message.deleted`) removes the text and files from the database and leaves a note. It works for two and a half days (`DELETE_WINDOW_MS`). "Delete for me" hides the message for one person at any time.
+- [ ] Serve the app and the API over `https://`. Browsers allow encryption only on HTTPS pages (and on localhost).
+- [ ] Set `CLIENT_URL` and `PUBLIC_API_URL` to the real addresses. In Docker Compose the client is built with `PUBLIC_API_URL`; elsewhere set `VITE_SERVER` when building it.
+- [ ] Create new secrets with `npm run setup`. In production, services refuse to start with example or short ones.
+- [ ] Set up email (`SMTP_...`), or nobody can sign up.
+- [ ] Set `TRUST_PROXY` to the number of proxies in front of the gateway, usually 1. Otherwise all users share one rate limit.
+- [ ] Set `COOKIE_SAMESITE=none` if the app and the API are on different domains.
+- [ ] Use Cloudinary if the host deletes local files on restart, as many do.
+- [ ] Expose only `client` and `api-gateway`.
+- [ ] Set up backups for MongoDB. Nothing in this repository does that.
 
-Deleting a chat works the same way: `chat.deleted` makes `message-service` delete the messages, and `media.orphaned` makes `media-service` delete the files. If a service is down, it handles the events when it is back.
+**Hosting the parts separately.** The client is a static site. Outside nginx, set the headers from [`client/nginx.conf`](client/nginx.conf) at your host too. Build a service with:
 
-## Deploying
+```bash
+docker build --build-arg SERVICE=user-service -t talksy-user-service .
+```
 
-- Set `CLIENT_URL` and `PUBLIC_API_URL` to your real addresses, and `VITE_SERVER` when building the client.
-- HTTPS is required. Browsers only allow encryption on `https://` pages (and on localhost). With an `https://` address in `PUBLIC_API_URL`, cookies become HTTPS-only by themselves.
-- If the client and API are on different domains, set `COOKIE_SAMESITE=none`.
-- Set `TRUST_PROXY=1` behind a load balancer or a host such as Render, otherwise all users share one rate limit.
-- Expose only `api-gateway` and `client`. If services talk to each other over a public network, use `https://` service addresses.
-- Outside nginx (Vercel, Netlify), set the headers from `client/nginx.conf` there too.
-- Use Cloudinary, because most hosts delete local files on restart.
-- `realtime-service` can run as several copies. With more than one, the load balancer needs sticky sessions.
+**Scaling.** Sessions, rate limits and events are kept in Redis, so services can run as several copies. For `realtime-service`, the load balancer needs sticky sessions. For `media-service`, use Cloudinary, because copies don't share a disk.
+
+## Operations
+
+| Task | How |
+| --- | --- |
+| Health check | `GET /health` on every service: 200 if it works, 503 if MongoDB or Redis is missing |
+| Logs | `docker compose logs -f user-service`. Each line has time, service and level |
+| Restart one service | `docker compose restart message-service` |
+| Update | `git pull`, then `docker compose up --build -d` |
+| Email status | `user-service` says at startup whether the mail server accepts the login |
+| Failed events | `XRANGE talksy:events:dead - +` in Redis |
 
 ## Security
 
@@ -126,7 +403,7 @@ Without it, a one-time code or link sent by email or SMS proves who the user is,
 
 **Server.** Sessions can be ended at once and are stored hashed. Password attempts are limited per IP address and per account. Uploads are checked by content. In Docker, databases need a password and are not reachable from outside, and each service gets only the secrets it uses.
 
-### What it does not protect
+### Known limits
 
 - **Someone who loses both the password and the recovery code** loses their old messages. That is the price of nobody else being able to read them. Accounts from before recovery codes existed have none until the user sets one up in the profile.
 - An edited message is marked as edited by the sender's app. The server could keep showing readers the old version.
@@ -134,3 +411,39 @@ Without it, a one-time code or link sent by email or SMS proves who the user is,
 - The server delivers the web app itself. Someone who takes over the server could deliver a changed app that leaks messages. This is true for every encrypted chat that runs in a browser.
 - There is no forward secrecy: whoever gets a user's private keys can read that user's older messages too. Signal avoids this by not keeping the history on the server.
 - The encryption uses standard building blocks but has not been reviewed by an outside expert. Get a review before using it where lives or a lot of money depend on it.
+
+## Troubleshooting
+
+| Problem | Reason and solution |
+| --- | --- |
+| No code by email | Look at the start of the `user-service` log. "Email is not set up": fill in `SMTP_...` and restart. In development, the code is in the terminal |
+| `502` at sign up, "Username and Password not accepted" in the log | Gmail needs a 16-letter app password, made in the same account as `SMTP_USER` |
+| `503` at sign up | No mail server is set up in production |
+| `Missing environment variable` | Run `npm run setup` |
+| "Origin not allowed" (`403`) | The address in the browser is not in `CLIENT_URL` |
+| "Too many attempts" (`429`) | Wait 15 minutes, or raise `AUTH_RATE_LIMIT` in development |
+| "only works over HTTPS" | Open the page with `https://` or on `localhost` |
+| Port is already in use | Stop the program on 3000, 4001 to 4006 or 5173 |
+| MongoDB refuses the password after a new `.env` | The old database still has the old password. Restore the old `.env`, or delete the data with `docker compose down -v` |
+
+## Migrating from the old Talksy
+
+```bash
+npm run migrate
+```
+
+This copies users, friend requests, chats and messages from the `Chattu` database of the [first version](https://github.com/vishal4050/Talksy) into the three new ones. It only reads the old database and can be run more than once. If that database is on another server, set `OLD_MONGO_URI` first.
+
+Each user then opens **Account from the old Talksy?** on the login page once and chooses a new password, because the old one was known to the server. That creates their encryption keys.
+
+Old messages stay readable and are marked as not end-to-end encrypted: the old app encrypted them all with one key that everybody had.
+
+## Contributing
+
+1. Create a branch from `main`, for example `feature/voice-messages`.
+2. Keep each service independent: no access to another service's database, and shared code goes into `packages/shared`.
+3. New event or socket names go into `packages/shared/src/events.js`, and socket names also into `client/src/constants/events.js`.
+4. Run `npm run smoke` against your local system.
+5. Open a pull request that says what changed and how you tested it.
+
+Found a security problem? Please report it privately to the owner instead of opening a public issue.
