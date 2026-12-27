@@ -85,6 +85,8 @@ Old messages stay readable and are marked as not end-to-end encrypted: the old a
 3. `message-service` publishes `message.created` to Redis.
 4. `realtime-service` receives the event and sends it to every open tab of every member. Their browsers check the signature and decrypt it.
 
+Editing works the same way with `message.edited`. The sender can edit a message for 15 minutes (`EDIT_WINDOW_MS` in `message-service` and in `client/src/constants/config.js`). An edit is encrypted only for people who could already read the original.
+
 Deleting a chat works the same way: `chat.deleted` makes `message-service` delete the messages, and `media.orphaned` makes `media-service` delete the files. If a service is down, it handles the events when it is back.
 
 ## Deploying
@@ -104,13 +106,16 @@ Deleting a chat works the same way: `chat.deleted` makes `message-service` delet
 
 **Password.** It never leaves the browser. Argon2id turns it into two keys: one to log in, and one that opens the backup of the user's private keys. The server only gets the first.
 
+**Forgotten password.** At sign up, the browser makes a recovery code and stores a second backup of the private keys, encrypted with it. The server gets a key derived from the code, never the code itself. With the code, a user can set a new password and keep all messages. Anyone who has the code can open the account, so it needs the same care as a password.
+
 **Fake keys.** The app remembers each person's key and blocks messages if it ever changes. The lock button in a chat shows a code to compare with the other person. New group members must be confirmed before you can write.
 
 **Server.** Sessions can be ended at once and are stored hashed. Password attempts are limited per IP address and per account. Uploads are checked by content. In Docker, databases need a password and are not reachable from outside, and each service gets only the secrets it uses.
 
 ### What it does not protect
 
-- **A forgotten password cannot be reset**, and the messages are lost with it. That is the price of nobody else being able to read them.
+- **Someone who loses both the password and the recovery code** loses the account and its messages. That is the price of nobody else being able to read them. Accounts from before recovery codes existed have none until the user sets one up in the profile.
+- An edited message is marked as edited by the sender's app. The server could keep showing readers the old version.
 - The server still sees who writes to whom and when, message sizes, names, group names and profile pictures.
 - The server delivers the web app itself. Someone who takes over the server could deliver a changed app that leaks messages. This is true for every encrypted chat that runs in a browser.
 - There is no forward secrecy: whoever gets a user's private keys can read that user's older messages too. Signal avoids this by not keeping the history on the server.

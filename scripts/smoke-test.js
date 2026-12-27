@@ -9,7 +9,7 @@ import dotenv from "dotenv";
 import { io } from "socket.io-client";
 // The same encryption code the browser runs.
 import { decryptFile, decryptMessage, encryptFile, encryptMessage, parseEnvelope } from "../client/src/crypto/envelope.js";
-import { createIdentity, deriveSecrets, rewrapBackup, unlockIdentity } from "../client/src/crypto/keys.js";
+import { createIdentity, createRecoveryCode, deriveRecoverySecrets, deriveSecrets, rewrapBackup, unlockIdentity } from "../client/src/crypto/keys.js";
 import { fingerprintOf, securityCode } from "../client/src/crypto/trust.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -81,8 +81,9 @@ const signUp = async (name) => {
   };
 };
 
-const seal = (from, chatId, to, body) =>
+const seal = (from, chatId, to, body, mid) =>
   encryptMessage({
+    mid,
     identity: from.identity, chatId, senderId: from.id, body: { files: [], ...body },
     recipients: [from, ...to].map(({ id, publicKeys }) => ({ _id: id, publicKeys })),
   });
@@ -206,6 +207,22 @@ await test("messages arrive live, the server only has ciphertext, both sides can
   assert.ok(!JSON.stringify(data).includes("hello secret"));
   assert.equal((await open(ben, saved, direct._id, asha)).text, "hello secret");
   assert.equal((await open(asha, saved, direct._id, asha)).text, "hello secret");
+});
+
+await test("only the sender can edit a message, and it arrives live", async () => {
+  const { data } = await expect(200, "GET", `/api/v1/chat/message/${direct._id}`, { cookie: asha.cookie });
+  const original = data.messages.at(-1);
+  const { mid } = parseEnvelope(original.content);
+  const url = `/api/v1/chat/message/${original._id}`;
+  const content = await seal(asha, direct._id, [ben], { text: "edited secret", edited: true }, mid);
+
+  await expect(403, "PUT", url, { cookie: ben.cookie, body: { content } });
+  await expect(400, "PUT", url, { cookie: asha.cookie, body: { content: await seal(asha, direct._id, [ben], { text: "x" }) } });
+  const live = next(sockets[ben.id], "MESSAGE_EDITED");
+  await expect(200, "PUT", url, { cookie: asha.cookie, body: { content } });
+  const edit = await live;
+  assert.equal(edit.messageId, original._id);
+  assert.equal((await open(ben, edit, direct._id, asha)).text, "edited secret");
 });
 
 await test("changed, moved or forged messages are rejected by the reader", async () => {
@@ -373,6 +390,33 @@ await test("changing the password keeps the keys and logs out other devices", as
   const { data } = await expect(200, "POST", "/api/v1/user/login", { body: { username: ben.username, password: after.loginKey } });
   const identity = await unlockIdentity(data.keyBackup, after.backupKey, ben.username);
   assert.deepEqual(identity.publicKeys, ben.publicKeys);
+});
+
+await test("a forgotten password can be replaced with the recovery code", async () => {
+  const code = await deriveRecoverySecrets(asha.username, createRecoveryCode());
+  const now = await deriveSecrets(asha.username, PASSWORD);
+  const { data: { keyBackup } } = await expect(200, "POST", "/api/v1/user/backup", { cookie: asha.cookie, body: { password: now.loginKey } });
+  await expect(200, "PUT", "/api/v1/user/recovery", {
+    cookie: asha.cookie,
+    body: {
+      password: now.loginKey, recoveryKey: code.loginKey,
+      recoveryBackup: await rewrapBackup(keyBackup, now.backupKey, code.backupKey, asha.username),
+    },
+  });
+
+  const login = { username: asha.username, recoveryKey: code.loginKey };
+  await expect(401, "POST", "/api/v1/user/recover", { body: { ...login, recoveryKey: now.loginKey } });
+  const { data: { recoveryBackup } } = await expect(200, "POST", "/api/v1/user/recover", { body: login });
+  const after = await deriveSecrets(asha.username, "a brand new password");
+  const { data } = await expect(200, "PUT", "/api/v1/user/recover", {
+    body: {
+      ...login, newPassword: after.loginKey,
+      keyBackup: await rewrapBackup(recoveryBackup, code.backupKey, after.backupKey, asha.username),
+    },
+  });
+  await expect(401, "GET", "/api/v1/user/me", { cookie: asha.cookie });
+  const identity = await unlockIdentity(data.keyBackup, after.backupKey, asha.username);
+  assert.deepEqual(identity.publicKeys, asha.publicKeys);
 });
 
 await test("logout ends the session and the live connection at once", async () => {
