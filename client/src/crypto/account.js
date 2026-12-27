@@ -1,13 +1,19 @@
 // The unlocked account of this tab, and the public keys of other people.
 import axios from "axios";
 import { server } from "../constants/config";
-import { decryptMessage, encryptMessage, parseEnvelope, NotForMeError } from "./envelope";
+import {
+  decryptMessage,
+  encryptMessage,
+  NotForMeError,
+  parseEnvelope,
+  SignatureError,
+} from "./envelope";
 import { unlockIdentity } from "./keys";
 import { clear, read, write } from "./store";
 import { fingerprintOf, securityCode } from "./trust";
 
-let account = null; // { userId, identity }
-const directory = new Map(); // userId -> Promise<publicKeys>
+let account = null; // { userId, identity, keysChangedAt }
+const directory = new Map(); // userId -> Promise<keys>, see checkKeys
 
 export const isSupported = () => Boolean(globalThis.crypto?.subtle && globalThis.indexedDB);
 
@@ -21,14 +27,14 @@ export const unlockAccount = async (user, keyBackup, backupKey) => {
   const identity = await unlockIdentity(keyBackup, backupKey, user.username);
   await clear("identity");
   await write("identity", user._id, identity);
-  setAccount({ userId: user._id, identity });
+  setAccount({ userId: user._id, identity, keysChangedAt: user.keysChangedAt });
 };
 
 /** After a page reload. False if this device has no keys for the user. */
-export const restoreAccount = async (userId) => {
-  const identity = await read("identity", userId);
+export const restoreAccount = async (user) => {
+  const identity = await read("identity", user._id);
   if (!identity) return false;
-  setAccount({ userId, identity });
+  setAccount({ userId: user._id, identity, keysChangedAt: user.keysChangedAt });
   return true;
 };
 
@@ -43,67 +49,115 @@ const contactKey = (userId) => `${account.userId}:${userId}`;
 
 export class KeyChangedError extends Error {
   constructor() {
-    super("This person's security key has changed. Messages are blocked.");
+    super("The security code has changed. Confirm the new one to read this.");
   }
 }
 
 /**
- * Remembers the first key seen for each person. Talksy never replaces a key,
- * so a different one later means someone is tampering, and it is refused.
+ * Remembers the first key seen for each person. A different one later means that
+ * they reset their password without a recovery code, or that someone is
+ * tampering. Only the user can tell, so the new key is not used until they
+ * confirm it (trustKeys). Returns:
+ *   current    the key the server reports now
+ *   isChanged  current is not confirmed yet
+ *   older      confirmed keys from before, only to read old messages
  */
-const checkFingerprint = async (userId, publicKeys) => {
-  const fingerprint = await fingerprintOf(publicKeys);
+const checkKeys = async (userId, current, previous = []) => {
+  const fingerprint = await fingerprintOf(current);
   if (userId === account.userId) {
     if (fingerprint !== (await fingerprintOf(account.identity.publicKeys)))
       throw new KeyChangedError();
-    return;
+    return { current, isChanged: false, older: [] };
   }
-  const known = await read("contacts", contactKey(userId));
-  if (!known)
-    await write("contacts", contactKey(userId), { fingerprint, verified: false });
-  else if (known.fingerprint !== fingerprint) throw new KeyChangedError();
+
+  const candidates = await Promise.all(
+    previous.map(async (keys) => ({ keys, fingerprint: await fingerprintOf(keys) }))
+  );
+  let known = await read("contacts", contactKey(userId));
+  if (!known) {
+    known = {
+      fingerprint,
+      verified: false,
+      older: candidates.map((item) => item.fingerprint),
+    };
+    await write("contacts", contactKey(userId), known);
+  }
+  // Keys the server calls "older" count only if this device has trusted them.
+  const trusted = [known.fingerprint, ...(known.older || [])];
+  return {
+    current,
+    isChanged: known.fingerprint !== fingerprint,
+    older: candidates
+      .filter((item) => trusted.includes(item.fingerprint))
+      .map(({ keys }) => keys),
+  };
 };
 
 const fetchKeys = async (ids) => {
   const { data } = await axios.post(
     `${server}/api/v1/user/keys`, { ids }, { withCredentials: true }
   );
-  return new Map(data.keys.map(({ _id, publicKeys }) => [_id, publicKeys]));
+  return new Map(data.keys.map((entry) => [entry._id, entry]));
 };
 
-export const loadPublicKeys = async (ids) => {
+const loadKeys = async (ids) => {
   const missing = [...new Set(ids)].filter((id) => !directory.has(id));
   if (missing.length) {
     const request = fetchKeys(missing);
     for (const id of missing) {
-      const entry = request.then(async (keys) => {
-        const publicKeys = keys.get(id);
-        if (publicKeys) await checkFingerprint(id, publicKeys);
-        return publicKeys;
+      const entry = request.then((keys) => {
+        const found = keys.get(id);
+        return found && checkKeys(id, found.publicKeys, found.previousKeys);
       });
       directory.set(id, entry);
       // Don't remember failures or people without keys.
-      entry
-        .then((keys) => keys || directory.delete(id))
-        .catch(() => directory.delete(id));
+      const forget = () => directory.get(id) === entry && directory.delete(id);
+      entry.then((keys) => keys || forget()).catch(forget);
     }
   }
   const keys = await Promise.all(ids.map((id) => directory.get(id)));
   return new Map(ids.map((id, index) => [id, keys[index]]));
 };
 
+/** Loads the keys again next time: of one person, or of everyone. */
+export const forgetKeys = (userId) =>
+  userId ? directory.delete(userId) : directory.clear();
+
+/** Which of these people have a new key that was not confirmed yet. */
+export const findChangedKeys = async (ids) => {
+  const keys = await loadKeys(ids);
+  return ids.filter((id) => keys.get(id)?.isChanged);
+};
+
+/** The user confirms the new key of a person. */
+export const trustKeys = async (userId) => {
+  const keys = (await loadKeys([userId])).get(userId);
+  if (!keys?.isChanged) return;
+  const known = await read("contacts", contactKey(userId));
+  await write("contacts", contactKey(userId), {
+    fingerprint: await fingerprintOf(keys.current),
+    verified: false,
+    older: [known.fingerprint, ...(known.older || [])],
+  });
+  forgetKeys(userId);
+};
+
 export const getSecurityInfo = async (userId) => {
-  const publicKeys = (await loadPublicKeys([userId])).get(userId);
-  if (!publicKeys) return null;
+  const keys = (await loadKeys([userId])).get(userId);
+  if (!keys) return null;
   const [mine, theirs, known] = await Promise.all([
     fingerprintOf(account.identity.publicKeys),
-    fingerprintOf(publicKeys),
+    fingerprintOf(keys.current),
     read("contacts", contactKey(userId)),
   ]);
-  return { code: await securityCode(mine, theirs), verified: Boolean(known?.verified) };
+  return {
+    code: await securityCode(mine, theirs),
+    verified: Boolean(known?.verified) && !keys.isChanged,
+  };
 };
 
 export const setVerified = async (userId, verified) => {
+  if (verified) await trustKeys(userId); // the codes were compared just now
   const known = await read("contacts", contactKey(userId));
   await write("contacts", contactKey(userId), { ...known, verified });
 };
@@ -126,18 +180,23 @@ export const acceptMembers = (chatId, memberIds) =>
 
 /** members: [{ _id, name }], including me. */
 export const encryptForChat = async (chatId, members, body, mid) => {
-  const keys = await loadPublicKeys(members.map(({ _id }) => _id));
+  const keys = await loadKeys(members.map(({ _id }) => _id));
   const without = members.filter(({ _id }) => !keys.get(_id));
   if (without.length)
     throw new Error(
       `${without.map(({ name }) => name).join(", ")} must upgrade their Talksy account first`
+    );
+  const changed = members.filter(({ _id }) => keys.get(_id).isChanged);
+  if (changed.length)
+    throw new Error(
+      `Please confirm the new security code of ${changed.map(({ name }) => name).join(", ")} first`
     );
 
   return encryptMessage({
     identity: account.identity,
     chatId,
     senderId: account.userId,
-    recipients: members.map(({ _id }) => ({ _id, publicKeys: keys.get(_id) })),
+    recipients: members.map(({ _id }) => ({ _id, publicKeys: keys.get(_id).current })),
     body,
     mid,
   });
@@ -154,6 +213,23 @@ export const encryptEdit = (chatId, members, message, body) => {
 };
 
 const isWebUrl = (url) => /^https?:\/\//i.test(url);
+
+/** Tries the keys the sender has had. Only the right one fits the signature. */
+const decryptWithAny = async (candidates, message, isChanged) => {
+  for (const senderKeys of candidates) {
+    try {
+      return await decryptMessage({
+        identity: account.identity,
+        myId: account.userId,
+        senderKeys,
+        ...message,
+      });
+    } catch (error) {
+      if (!(error instanceof SignatureError)) throw error;
+    }
+  }
+  throw isChanged ? new KeyChangedError() : new SignatureError("No key fits");
+};
 
 /**
  * Never throws: returns { mid, text, files } or { text, notice: true }.
@@ -175,17 +251,14 @@ export const readMessage = async (message, chatId, { live = false } = {}) => {
     }
 
     const senderId = message.sender._id;
-    const senderKeys = (await loadPublicKeys([senderId])).get(senderId);
-    if (!senderKeys) return notice("The sender's account no longer exists");
+    const keys = (await loadKeys([senderId])).get(senderId);
+    if (!keys) return notice("The sender's account no longer exists");
 
-    const body = await decryptMessage({
-      identity: account.identity,
-      myId: account.userId,
-      chatId,
-      senderId,
-      senderKeys,
-      envelope,
-    });
+    const body = await decryptWithAny(
+      keys.isChanged ? keys.older : [keys.current, ...keys.older],
+      { chatId, senderId, envelope },
+      keys.isChanged
+    );
     return {
       mid: envelope.mid,
       text: typeof body.text === "string" ? body.text : "",
@@ -198,6 +271,8 @@ export const readMessage = async (message, chatId, { live = false } = {}) => {
     if (error instanceof KeyChangedError) return notice(error.message);
     if (axios.isAxiosError(error))
       return notice("Could not load the sender's key, please reload");
+    if (new Date(message.createdAt) < new Date(account?.keysChangedAt ?? 0))
+      return notice("Sent before you reset your password, so it can't be read");
     return notice("This message was changed on the way and can't be shown");
   }
 };

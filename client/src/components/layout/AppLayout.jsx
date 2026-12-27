@@ -4,12 +4,14 @@ import { useDispatch, useSelector } from "react-redux";
 import { Outlet, useLocation, useMatch, useSearchParams } from "react-router-dom";
 import {
   GET_ONLINE_USERS,
+  KEYS_CHANGED,
   NEW_MESSAGE_ALERT,
   NEW_REQUEST,
   ONLINE_USERS,
   PRESENCE,
   REFETCH_CHATS,
 } from "../../constants/events";
+import { forgetKeys } from "../../crypto/account";
 import { useErrors, useSocketEvents } from "../../hooks/hook";
 import { getOrSaveFromStorage } from "../../lib/features";
 import api, { useMyChatsQuery } from "../../redux/api/api";
@@ -65,6 +67,7 @@ const AppLayout = () => {
       dispatch(api.util.invalidateTags(["Chat"]));
       socket.emit(GET_ONLINE_USERS);
     },
+    [KEYS_CHANGED]: ({ userId }) => forgetKeys(userId),
     [ONLINE_USERS]: setOnlineUsers,
     [PRESENCE]: ({ userId, online }) =>
       setOnlineUsers((prev) => {
@@ -74,6 +77,7 @@ const AppLayout = () => {
     // Events sent while the connection was lost never arrive, so catch up.
     connect: () => {
       if (wasConnected.current) {
+        forgetKeys();
         dispatch(api.util.invalidateTags(["Chat", "Request"]));
         socket.emit(GET_ONLINE_USERS);
       }

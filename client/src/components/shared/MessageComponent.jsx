@@ -1,33 +1,15 @@
-import { Edit as EditIcon } from "@mui/icons-material";
-import { Box, IconButton, Tooltip, Typography } from "@mui/material";
+import { Block as BlockIcon, KeyboardArrowDown as OptionsIcon } from "@mui/icons-material";
+import { Box, IconButton, Typography } from "@mui/material";
 import { motion } from "framer-motion";
 import moment from "moment";
-import React, { memo, useEffect, useState } from "react";
+import React, { memo } from "react";
 import { raspberryTint } from "../../constants/color";
-import { EDIT_WINDOW_MS } from "../../constants/config";
 import EncryptedAttachment from "./EncryptedAttachment";
 
-/** True until the time to edit a message is over. */
-const useIsEditable = (createdAt, isPossible) => {
-  const left = new Date(createdAt).getTime() + EDIT_WINDOW_MS - Date.now();
-  const [isOver, setIsOver] = useState(left <= 0);
-
-  useEffect(() => {
-    if (!isPossible || isOver) return;
-    const timer = setTimeout(() => setIsOver(true), left);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPossible, isOver]);
-
-  return isPossible && !isOver;
-};
-
-const MessageComponent = ({ message, body, user, showSender, onEdit }) => {
+const MessageComponent = ({ message, body, user, showSender, onMenu }) => {
   const { sender, attachments = [], createdAt } = message;
 
   const isMine = sender?._id === user?._id;
-  // Only messages that were decrypted have a mid.
-  const isEditable = useIsEditable(createdAt, isMine && Boolean(body.mid));
 
   if (sender?._id === "system")
     return (
@@ -46,27 +28,25 @@ const MessageComponent = ({ message, body, user, showSender, onEdit }) => {
         alignSelf: isMine ? "flex-end" : "flex-start",
         maxWidth: "min(36rem, 90%)",
         display: "flex",
+        flexDirection: isMine ? "row" : "row-reverse",
         alignItems: "center",
         gap: 4,
       }}
     >
-      {isEditable && (
-        <Tooltip title="Edit">
-          <IconButton
-            size="small"
-            aria-label="Edit message"
-            onClick={() => onEdit(message, body)}
-            sx={{
-              // Shown while pointing at the message, always on touch screens.
-              "@media (hover: hover)": { opacity: 0 },
-              ".message:hover &, &:focus-visible": { opacity: 1 },
-            }}
-          >
-            <EditIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
-      )}
+      <IconButton
+        size="small"
+        aria-label="Message options"
+        onClick={(e) => onMenu(e, message, body)}
+        sx={{
+          // Shown while pointing at the message, always on touch screens.
+          "@media (hover: hover)": { opacity: 0 },
+          ".message:hover &, &:focus-visible": { opacity: 1 },
+        }}
+      >
+        <OptionsIcon fontSize="small" />
+      </IconButton>
       <Box
+        onContextMenu={(e) => onMenu(e, message, body)}
         sx={{
           minWidth: 0,
           bgcolor: isMine ? raspberryTint : "white",
@@ -91,6 +71,9 @@ const MessageComponent = ({ message, body, user, showSender, onEdit }) => {
               variant: "body2",
             })}
           >
+            {message.deletedAt && (
+              <BlockIcon sx={{ fontSize: 16, mr: 0.5, verticalAlign: "text-bottom" }} />
+            )}
             {body.text}
           </Typography>
         )}

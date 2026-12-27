@@ -37,7 +37,7 @@ const App = () => {
         const { data } = await axios.get(`${server}/api/v1/user/me`, {
           withCredentials: true,
         });
-        if (isSupported() && (await restoreAccount(data.user._id)))
+        if (isSupported() && (await restoreAccount(data.user)))
           return dispatch(userExists(data.user));
 
         // Logged in, but the keys are gone (browser data was cleared).

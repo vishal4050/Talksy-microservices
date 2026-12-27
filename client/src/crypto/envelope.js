@@ -113,6 +113,7 @@ export const parseEnvelope = (content) => {
 };
 
 export class NotForMeError extends Error {}
+export class SignatureError extends Error {}
 
 /** Checks the signature first, then decrypts. Throws if anything was changed. */
 export const decryptMessage = async ({
@@ -124,7 +125,7 @@ export const decryptMessage = async ({
     fromBase64(envelope.sig),
     signedBytes(envelope, chatId, senderId)
   );
-  if (!genuine) throw new Error("Signature is not valid");
+  if (!genuine) throw new SignatureError("Signature is not valid");
   if (!Object.hasOwn(envelope.keys, myId)) throw new NotForMeError();
 
   const context = contextOf(chatId, senderId, envelope.mid);

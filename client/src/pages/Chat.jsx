@@ -26,6 +26,7 @@ import {
   Send as SendIcon,
 } from "@mui/icons-material";
 import { InputBox } from "../components/styles/StyledComponents";
+import MessageMenu from "../components/dialogs/MessageMenu";
 import FileMenu from "../components/dialogs/FileMenu";
 import FilePreviewDialog from "../components/dialogs/FilePreviewDialog";
 import SecurityDialog from "../components/dialogs/SecurityDialog";
@@ -35,13 +36,17 @@ import MessageComponent from "../components/shared/MessageComponent";
 import { getSocket } from "../socket";
 import {
   ALERT,
+  KEYS_CHANGED,
+  MESSAGE_DELETED,
   MESSAGE_EDITED,
+  MESSAGE_HIDDEN,
   NEW_MESSAGE,
   START_TYPING,
   STOP_TYPING,
 } from "../constants/events";
 import {
   useChatDetailsQuery,
+  useDeleteMessageMutation,
   useEditMessageMutation,
   useGetMessagesQuery,
   useLazyGetMessagesQuery,
@@ -55,12 +60,20 @@ import { setIsFileMenu } from "../redux/reducers/misc";
 import { removeNewMessagesAlert } from "../redux/reducers/chat";
 import { TypingLoader } from "../components/layout/Loaders";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router-dom";
-import { acceptMembers, encryptEdit, encryptForChat, findNewMembers } from "../crypto/account";
+import {
+  acceptMembers,
+  encryptEdit,
+  encryptForChat,
+  findChangedKeys,
+  findNewMembers,
+  trustKeys,
+} from "../crypto/account";
 import { encryptFile } from "../crypto/envelope";
 import { useDecryptedMessages } from "../hooks/useDecryptedMessages";
 
 const MAX_TEXT = 4000;
 const MAX_FILE_MB = 5;
+const DELETED = { text: "This message was deleted", files: [], notice: true };
 
 const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
   const socket = getSocket();
@@ -76,7 +89,12 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
   const [page, setPage] = useState(1);
   const [fileMenuAnchor, setFileMenuAnchor] = useState(null);
   const [pickedFiles, setPickedFiles] = useState(null);
-  const [edits, setEdits] = useState({}); // message ID -> its newest content
+  // message ID -> what happened since it was loaded: { content }, { deletedAt }
+  // or { isHidden }
+  const [changes, setChanges] = useState({});
+  const [messageMenu, setMessageMenu] = useState({ open: false });
+  const [keysVersion, setKeysVersion] = useState(0);
+  const [changedKeys, setChangedKeys] = useState([]);
   const [editing, setEditing] = useState(null); // { message, body, draft }
 
   const [IamTyping, setIamTyping] = useState(false);
@@ -89,6 +107,7 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
   );
   const [sendAttachments] = useSendAttachmentsMutation();
   const [editMessage] = useEditMessageMutation();
+  const [deleteMessage] = useDeleteMessageMutation();
   const oldMessagesChunk = useGetMessagesQuery({ chatId, page });
   const [loadMessages] = useLazyGetMessagesQuery();
 
@@ -130,6 +149,25 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
       current = false;
     };
   }, [chatId, members]);
+
+  // Friends with a new key: nothing is sent to them until the user confirms it.
+  useEffect(() => {
+    if (!members) return;
+    let current = true;
+    findChangedKeys(members.map(({ _id }) => _id))
+      .then((ids) => {
+        if (current) setChangedKeys(members.filter(({ _id }) => ids.includes(_id)));
+      })
+      .catch(() => {}); // sending checks it again and says what is wrong
+    return () => {
+      current = false;
+    };
+  }, [members, keysVersion]);
+
+  const confirmKeys = async () => {
+    await Promise.all(changedKeys.map(({ _id }) => trustKeys(_id)));
+    setKeysVersion((version) => version + 1);
+  };
 
   const confirmMembers = async () => {
     await acceptMembers(chatId, members.map(({ _id }) => _id));
@@ -175,6 +213,23 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
     setFileMenuAnchor(e.currentTarget);
   };
 
+  const change = useCallback(
+    (id, values) => setChanges((prev) => ({ ...prev, [id]: { ...prev[id], ...values } })),
+    []
+  );
+
+  const openMessageMenu = useCallback((e, target, body) => {
+    e.preventDefault();
+    setMessageMenu({ open: true, anchor: e.currentTarget, message: target, body });
+  }, []);
+
+  const removeMessage = async ({ _id }, forEveryone) => {
+    const { error } = await deleteMessage({ messageId: _id, forEveryone });
+    if (error) return toast.error(error.data?.message || "Message not deleted");
+    if (editing?.message._id === _id) stopEdit();
+    change(_id, forEveryone ? { deletedAt: new Date().toISOString() } : { isHidden: true });
+  };
+
   const startEdit = useCallback((original, body) => {
     // What was being written comes back after the edit.
     setEditing((prev) => ({
@@ -206,7 +261,7 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
         chatDetails.refetch(); // the members may have changed
         throw new Error(error.data?.message || "Message not edited");
       }
-      setEdits((prev) => ({ ...prev, [original._id]: content }));
+      change(original._id, { content });
       stopEdit();
     } catch (error) {
       toast.error(error.message || "Message not edited");
@@ -282,10 +337,29 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
   const editedListener = useCallback(
     (data) => {
       if (data.chatId !== chatId) return;
-      setEdits((prev) => ({ ...prev, [data.messageId]: data.content }));
+      change(data.messageId, { content: data.content });
     },
-    [chatId]
+    [chatId, change]
   );
+
+  const deletedListener = useCallback(
+    (data) => {
+      if (data.chatId !== chatId) return;
+      change(data.messageId, { deletedAt: data.deletedAt });
+    },
+    [chatId, change]
+  );
+
+  const hiddenListener = useCallback(
+    (data) => {
+      if (data.chatId !== chatId) return;
+      change(data.messageId, { isHidden: true });
+    },
+    [chatId, change]
+  );
+
+  // AppLayout has thrown away the old keys by the time this renders.
+  const keysListener = useCallback(() => setKeysVersion((version) => version + 1), []);
 
   const startTypingListener = useCallback(
     (data) => {
@@ -325,17 +399,20 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
     const { data } = await loadMessages({ chatId, page: 1, catchUp: true });
     if (!data) return;
     setMessages((prev) => [...prev, ...data.messages]);
-    setEdits((prev) => ({
-      ...prev,
-      ...Object.fromEntries(data.messages.map(({ _id, content }) => [_id, content])),
-    }));
-  }, [chatId, loadMessages]);
+    data.messages.forEach(({ _id, content, deletedAt }) =>
+      change(_id, { content, deletedAt })
+    );
+    setKeysVersion((version) => version + 1);
+  }, [chatId, loadMessages, change]);
 
   const eventHandler = {
     connect: reconnectListener,
     [ALERT]: alertListener,
     [NEW_MESSAGE]: newMessagesListener,
     [MESSAGE_EDITED]: editedListener,
+    [MESSAGE_DELETED]: deletedListener,
+    [MESSAGE_HIDDEN]: hiddenListener,
+    [KEYS_CHANGED]: keysListener,
     [START_TYPING]: startTypingListener,
     [STOP_TYPING]: stopTypingListener,
   };
@@ -345,12 +422,21 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
 
   const rawMessages = useMemo(
     () =>
-      [...(oldMessages || []), ...messages].map((item) =>
-        Object.hasOwn(edits, item._id) ? { ...item, content: edits[item._id] } : item
-      ),
-    [oldMessages, messages, edits]
+      [...(oldMessages || []), ...messages]
+        .map((item) => (changes[item._id] ? { ...item, ...changes[item._id] } : item))
+        .filter(({ isHidden }) => !isHidden)
+        .map((item) => (item.deletedAt ? { ...item, body: DELETED } : item)),
+    [oldMessages, messages, changes]
   );
-  const allMessages = useDecryptedMessages(rawMessages, chatId);
+  const allMessages = useDecryptedMessages(rawMessages, chatId, keysVersion);
+
+  // Older pages load on scrolling up. When most of a page was deleted, there is
+  // nothing to scroll, so the next one is loaded right away.
+  const totalPages = oldMessagesChunk.currentData?.totalPages ?? 0;
+  useEffect(() => {
+    const box = containerRef.current;
+    if (page < totalPages && box.scrollHeight <= box.clientHeight) setPage(page + 1);
+  }, [allMessages.length, page, totalPages]);
 
   // Stay at the newest message, unless older pages are being read. Decrypting
   // changes the height, so that counts too. An edit further up does not.
@@ -473,7 +559,7 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
                 message={message}
                 body={body}
                 user={user}
-                onEdit={startEdit}
+                onMenu={openMessageMenu}
                 showSender={
                   chat?.groupChat && (isNewDay || previous.sender._id !== message.sender._id)
                 }
@@ -493,6 +579,31 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
           >
             {newMembers.map(({ name }) => name).join(", ")} joined and can read new
             messages. Confirm this before you write.
+          </Alert>
+        )}
+
+        {changedKeys.length > 0 && (
+          <Alert
+            severity="warning"
+            action={
+              <Stack>
+                <Button color="inherit" size="small" onClick={confirmKeys}>
+                  Confirm
+                </Button>
+                <Button
+                  color="inherit"
+                  size="small"
+                  sx={{ whiteSpace: "nowrap" }}
+                  onClick={() => setIsSecurityOpen(true)}
+                >
+                  Check code
+                </Button>
+              </Stack>
+            }
+          >
+            The security code of {changedKeys.map(({ name }) => name).join(", ")} has changed.
+            This happens when someone resets their password. If you did not expect it, ask
+            them before you confirm.
           </Alert>
         )}
 
@@ -575,6 +686,14 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
         </IconButton>
       </Stack>
 
+      <MessageMenu
+        menu={messageMenu}
+        userId={user._id}
+        onClose={() => setMessageMenu((prev) => ({ ...prev, open: false }))}
+        onEdit={startEdit}
+        onDelete={removeMessage}
+      />
+
       <FileMenu anchorE1={fileMenuAnchor} onPick={setPickedFiles} />
 
       {pickedFiles && (
@@ -588,7 +707,13 @@ const Chat = ({ chatId, user, onlineUsers, openMenu }) => {
       )}
 
       {isSecurityOpen && (
-        <SecurityDialog members={others} onClose={() => setIsSecurityOpen(false)} />
+        <SecurityDialog
+          members={others}
+          onClose={() => {
+            setIsSecurityOpen(false);
+            keysListener(); // a new code may have been confirmed there
+          }}
+        />
       )}
     </Stack>
   );

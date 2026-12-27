@@ -7,8 +7,10 @@ const PENDING = { text: "Decrypting...", files: [], notice: true, isPending: tru
  * Decrypts messages and returns [{ message, body }].
  * Copies are dropped: the server could send the same message twice.
  * When the content of a message changes, it was edited and is decrypted again.
+ * keysVersion: a new number tries again what could not be read, after the key of
+ * a person changed or was confirmed.
  */
-export const useDecryptedMessages = (allMessages, chatId) => {
+export const useDecryptedMessages = (allMessages, chatId, keysVersion) => {
   // Right after switching chats the list still holds the previous chat.
   const messages = useMemo(
     () => allMessages.filter((message) => message.chat === chatId),
@@ -17,7 +19,14 @@ export const useDecryptedMessages = (allMessages, chatId) => {
   const [bodies, setBodies] = useState({});
   const started = useRef(new Map()); // message ID -> content
 
+  const lastVersion = useRef(keysVersion);
+
   useEffect(() => {
+    if (lastVersion.current !== keysVersion) {
+      lastVersion.current = keysVersion;
+      for (const id of started.current.keys())
+        if (!bodies[id]?.mid) started.current.delete(id);
+    }
     for (const message of messages) {
       const { _id, content } = message;
       if (message.body || started.current.get(_id) === content) continue;
@@ -32,7 +41,9 @@ export const useDecryptedMessages = (allMessages, chatId) => {
         });
       });
     }
-  }, [messages, chatId]);
+    // bodies is only read when the version changes, and is up to date then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, chatId, keysVersion]);
 
   return useMemo(() => {
     const seen = new Set();

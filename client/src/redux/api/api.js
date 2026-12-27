@@ -93,6 +93,14 @@ const api = createApi({
       }),
     }),
 
+    deleteMessage: builder.mutation({
+      query: ({ messageId, forEveryone }) => ({
+        url: `chat/message/${messageId}${forEveryone ? "" : "/hide"}`,
+        method: forEveryone ? "DELETE" : "PUT",
+        credentials: "include",
+      }),
+    }),
+
     availableFriends: builder.query({
       query: (chatId) => {
         let url = `user/friends`;
@@ -178,6 +186,7 @@ export const {
   useLazyGetMessagesQuery,
   useSendAttachmentsMutation,
   useEditMessageMutation,
+  useDeleteMessageMutation,
   useAvailableFriendsQuery,
   useNewGroupMutation,
   useRenameGroupMutation,
