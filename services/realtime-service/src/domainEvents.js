@@ -44,11 +44,13 @@ export const createDomainHandlers = (io, members) => {
       send([...members, removedId], SOCKET.REFETCH_CHATS);
     },
 
-    [DOMAIN.MEMBER_LEFT]: ({ chatId, members, name }) =>
+    [DOMAIN.MEMBER_LEFT]: ({ chatId, members, leftId, name }) => {
       send(members, SOCKET.ALERT, {
         chatId,
-        message: `User ${name} has left the group`,
-      }),
+        message: `${name} has left the group`,
+      });
+      send([...members, leftId], SOCKET.REFETCH_CHATS);
+    },
 
     [DOMAIN.MESSAGE_CREATED]: ({ chatId, members, message }) => {
       send(members, SOCKET.NEW_MESSAGE, { chatId, message });
