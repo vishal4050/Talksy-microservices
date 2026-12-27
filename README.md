@@ -68,6 +68,8 @@ Check that everything works: `npm run smoke`. It creates test users, so use it o
 
 Sign up and "Forgot password?" send one-time codes. Set `SMTP_HOST`, `SMTP_USER` and `SMTP_PASSWORD` in `.env` to send them by email. Any mail provider works; with Gmail, use an [app password](https://myaccount.google.com/apppasswords). **Until then, `npm run dev` prints the codes in its terminal**, and in production (and Docker Compose) sign up does not work.
 
+When the server starts it says in the terminal whether email works.
+
 Phone numbers are always asked for and can be used to log in. They are only checked with an SMS code, and used for password codes, if the `TWILIO_...` settings are filled in too.
 
 The admin panel is at http://localhost:5173/admin. The password is `ADMIN_SECRET_KEY` in `.env`.
@@ -118,7 +120,7 @@ Deleting a chat works the same way: `chat.deleted` makes `message-service` delet
 
 Without it, a one-time code or link sent by email or SMS proves who the user is, but it can't open the encrypted messages. The account then gets new keys: friends and groups stay, old messages can't be read any more. Friends see that the security code has changed and must confirm it before they can write.
 
-**Login names.** New accounts have a random internal username. The login page asks the server which one belongs to an email or phone number, and gets a made-up one if there is no account.
+**Usernames and private contact details.** Others see a name, picture and unique @username, never an email or phone number. Each account also has a random login ID, which the password keys depend on. The login page asks for the one that belongs to an email or phone number, and gets a made-up one if there is no account. The username can't be used to log in once an email is saved: both would lead to the same ID, and that would show which username belongs to an email.
 
 **Fake keys.** The app remembers each person's key and blocks messages if it changes, until the user confirms the new one. The lock button in a chat shows a code to compare with the other person. New group members must be confirmed before you can write.
 

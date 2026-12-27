@@ -13,7 +13,7 @@ import Redis from "ioredis";
 import { io } from "socket.io-client";
 // The same encryption code the browser runs.
 import { decryptFile, decryptMessage, encryptFile, encryptMessage, parseEnvelope } from "../client/src/crypto/envelope.js";
-import { createIdentity, createRecoveryCode, deriveRecoverySecrets, deriveSecrets, rewrapBackup, unlockIdentity } from "../client/src/crypto/keys.js";
+import { createIdentity, createLoginId, createRecoveryCode, deriveRecoverySecrets, deriveSecrets, rewrapBackup, unlockIdentity } from "../client/src/crypto/keys.js";
 import { fingerprintOf, securityCode } from "../client/src/crypto/trust.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -77,29 +77,30 @@ const expect = async (status, ...args) => {
 const PASSWORD = "correct horse battery";
 
 const signUpForm = async (name, username) => {
-  const { loginKey, backupKey } = await deriveSecrets(username, PASSWORD);
-  const { publicKeys, keyBackup } = await createIdentity(username, backupKey);
+  const loginId = createLoginId();
+  const { loginKey, backupKey } = await deriveSecrets(loginId, PASSWORD);
+  const { publicKeys, keyBackup } = await createIdentity(loginId, backupKey);
   const contact = { email: `${username}@example.com`.toLowerCase(), phone: `+91${phoneNumber++}` };
   await plantCode("check", contact.email);
   await plantCode("check", contact.phone); // only used when SMS is set up
   const form = new FormData();
   Object.entries({
-    name, username, ...contact, emailCode: CODE, phoneCode: CODE, bio: "Smoke test", password: loginKey,
+    name, username, loginId, ...contact, emailCode: CODE, phoneCode: CODE, bio: "Smoke test", password: loginKey,
     publicKeys: JSON.stringify(publicKeys), keyBackup: JSON.stringify(keyBackup),
   }).forEach(([key, value]) => form.append(key, value));
   form.append("avatar", new Blob([PNG], { type: "image/png" }), "avatar.png");
-  return { form, loginKey, backupKey, ...contact };
+  return { form, loginId, loginKey, backupKey, ...contact };
 };
 
 const signUp = async (name) => {
   const username = `${name.toLowerCase()}_${run}`;
-  const { form, loginKey, backupKey, email, phone } = await signUpForm(`${name} ${run}`, username);
+  const { form, loginId, loginKey, backupKey, email, phone } = await signUpForm(`${name} ${run}`, username);
   const { data, cookie } = await expect(201, "POST", "/api/v1/user/new", { body: form });
   assert.ok(!data.user.password && !data.user.keyBackup, "secrets must not be in the profile");
   return {
-    email, phone, id: data.user._id, name: data.user.name, username, avatar: data.user.avatar.url, cookie,
+    loginId, email, phone, id: data.user._id, name: data.user.name, username, avatar: data.user.avatar.url, cookie,
     loginKey, publicKeys: data.user.publicKeys,
-    identity: await unlockIdentity(data.keyBackup, backupKey, username),
+    identity: await unlockIdentity(data.keyBackup, backupKey, loginId),
   };
 };
 
@@ -156,20 +157,23 @@ const sockets = {};
 let direct, group;
 
 await test("login works, wrong password and query objects are refused", async () => {
-  const login = (body) => ({ body: { username: asha.username, password: asha.loginKey, ...body } });
+  const login = (body) => ({ body: { loginId: asha.loginId, password: asha.loginKey, ...body } });
   await expect(200, "POST", "/api/v1/user/login", login());
   await expect(401, "POST", "/api/v1/user/login", login({ password: ben.loginKey }));
-  await expect(400, "POST", "/api/v1/user/login", login({ username: { $ne: null } }));
+  await expect(400, "POST", "/api/v1/user/login", login({ loginId: { $ne: null } }));
   // A real password must never be accepted, or people would get used to sending it.
   await expect(400, "POST", "/api/v1/user/login", login({ password: PASSWORD }));
 });
 
 await test("email and phone number lead to the account", async () => {
-  for (const identifier of [asha.email, asha.phone, asha.username]) {
+  for (const identifier of [asha.email, asha.phone]) {
     const { data } = await expect(200, "POST", "/api/v1/user/identify", { body: { identifier } });
-    assert.equal(data.username, asha.username);
+    assert.equal(data.loginId, asha.loginId);
   }
-  // Someone without an account gets a made up name, not an error.
+  // The public username must not lead to the same ID, or it could be matched to an email.
+  const byName = await expect(200, "POST", "/api/v1/user/identify", { body: { identifier: asha.username } });
+  assert.notEqual(byName.data.loginId, asha.loginId);
+  // Someone without an account gets a made up ID, not an error.
   await expect(200, "POST", "/api/v1/user/identify", { body: { identifier: "nobody@example.com" } });
 });
 
@@ -210,6 +214,9 @@ await test("sockets connect with a login and are refused without", async () => {
 await test("search finds people, friend request arrives live, accepting creates a chat", async () => {
   const found = await expect(200, "GET", `/api/v1/user/search?name=${encodeURIComponent(ben.name)}`, { cookie: asha.cookie });
   assert.deepEqual(found.data.users.map((user) => user._id), [ben.id]);
+  const byName = await expect(200, "GET", `/api/v1/user/search?name=${encodeURIComponent(`@${ben.username}`)}`, { cookie: asha.cookie });
+  assert.equal(byName.data.users[0].username, ben.username);
+  assert.deepEqual(Object.keys(byName.data.users[0]).sort(), ["_id", "avatar", "name", "username"], "email and phone are private");
 
   const request = next(sockets[ben.id], "NEW_REQUEST");
   const refetch = next(sockets[asha.id], "REFETCH_CHATS");
@@ -416,54 +423,54 @@ await test("deleting a chat also deletes its messages and files", async () => {
 });
 
 await test("changing the password keeps the keys and logs out other devices", async () => {
-  const other = await expect(200, "POST", "/api/v1/user/login", { body: { username: ben.username, password: ben.loginKey } });
+  const other = await expect(200, "POST", "/api/v1/user/login", { body: { loginId: ben.loginId, password: ben.loginKey } });
   const otherSocket = await connect({ cookie: other.cookie });
   const kicked = new Promise((resolve) => otherSocket.on("disconnect", resolve));
 
-  const before = await deriveSecrets(ben.username, PASSWORD);
-  const after = await deriveSecrets(ben.username, "another long password");
+  const before = await deriveSecrets(ben.loginId, PASSWORD);
+  const after = await deriveSecrets(ben.loginId, "another long password");
   await expect(401, "POST", "/api/v1/user/backup", { cookie: ben.cookie, body: { password: after.loginKey } });
   const backup = await expect(200, "POST", "/api/v1/user/backup", { cookie: ben.cookie, body: { password: before.loginKey } });
   await expect(200, "PUT", "/api/v1/user/password", {
     cookie: ben.cookie,
     body: {
       password: before.loginKey, newPassword: after.loginKey,
-      keyBackup: await rewrapBackup(backup.data.keyBackup, before.backupKey, after.backupKey, ben.username),
+      keyBackup: await rewrapBackup(backup.data.keyBackup, before.backupKey, after.backupKey, ben.loginId),
     },
   });
   await kicked;
   await expect(401, "GET", "/api/v1/user/me", { cookie: other.cookie });
   await expect(200, "GET", "/api/v1/user/me", { cookie: ben.cookie });
-  await expect(401, "POST", "/api/v1/user/login", { body: { username: ben.username, password: before.loginKey } });
-  const { data } = await expect(200, "POST", "/api/v1/user/login", { body: { username: ben.username, password: after.loginKey } });
-  const identity = await unlockIdentity(data.keyBackup, after.backupKey, ben.username);
+  await expect(401, "POST", "/api/v1/user/login", { body: { loginId: ben.loginId, password: before.loginKey } });
+  const { data } = await expect(200, "POST", "/api/v1/user/login", { body: { loginId: ben.loginId, password: after.loginKey } });
+  const identity = await unlockIdentity(data.keyBackup, after.backupKey, ben.loginId);
   assert.deepEqual(identity.publicKeys, ben.publicKeys);
 });
 
 await test("a forgotten password can be replaced with the recovery code", async () => {
-  const code = await deriveRecoverySecrets(asha.username, createRecoveryCode());
-  const now = await deriveSecrets(asha.username, PASSWORD);
+  const code = await deriveRecoverySecrets(asha.loginId, createRecoveryCode());
+  const now = await deriveSecrets(asha.loginId, PASSWORD);
   const { data: { keyBackup } } = await expect(200, "POST", "/api/v1/user/backup", { cookie: asha.cookie, body: { password: now.loginKey } });
   await expect(200, "PUT", "/api/v1/user/recovery", {
     cookie: asha.cookie,
     body: {
       password: now.loginKey, recoveryKey: code.loginKey,
-      recoveryBackup: await rewrapBackup(keyBackup, now.backupKey, code.backupKey, asha.username),
+      recoveryBackup: await rewrapBackup(keyBackup, now.backupKey, code.backupKey, asha.loginId),
     },
   });
 
-  const login = { username: asha.username, recoveryKey: code.loginKey };
+  const login = { loginId: asha.loginId, recoveryKey: code.loginKey };
   await expect(401, "POST", "/api/v1/user/recover", { body: { ...login, recoveryKey: now.loginKey } });
   const { data: { recoveryBackup } } = await expect(200, "POST", "/api/v1/user/recover", { body: login });
-  const after = await deriveSecrets(asha.username, "a brand new password");
+  const after = await deriveSecrets(asha.loginId, "a brand new password");
   const { data } = await expect(200, "PUT", "/api/v1/user/recover", {
     body: {
       ...login, newPassword: after.loginKey,
-      keyBackup: await rewrapBackup(recoveryBackup, code.backupKey, after.backupKey, asha.username),
+      keyBackup: await rewrapBackup(recoveryBackup, code.backupKey, after.backupKey, asha.loginId),
     },
   });
   await expect(401, "GET", "/api/v1/user/me", { cookie: asha.cookie });
-  const identity = await unlockIdentity(data.keyBackup, after.backupKey, asha.username);
+  const identity = await unlockIdentity(data.keyBackup, after.backupKey, asha.loginId);
   assert.deepEqual(identity.publicKeys, asha.publicKeys);
 });
 
@@ -471,8 +478,8 @@ await test("a password reset by code gives new keys and tells friends", async ()
   await plantCode("reset", dara.id);
   await expect(400, "POST", "/api/v1/user/forgot/verify", { body: { identifier: dara.email, code: "000000" } });
   const { data: proof } = await expect(200, "POST", "/api/v1/user/forgot/verify", { body: { identifier: dara.email, code: CODE } });
-  const after = await deriveSecrets(dara.username, "one more password");
-  const keys = await createIdentity(dara.username, after.backupKey);
+  const after = await deriveSecrets(dara.loginId, "one more password");
+  const keys = await createIdentity(dara.loginId, after.backupKey);
   const told = next(sockets[chen.id], "KEYS_CHANGED");
   const reset = { resetToken: proof.resetToken, newPassword: after.loginKey, ...keys };
   await expect(200, "PUT", "/api/v1/user/reset", { body: reset });
@@ -492,7 +499,7 @@ await test("logout ends the session and the live connection at once", async () =
 
 await test("guessing a password is stopped per account", async () => {
   for (let i = 0; i < 25; i++) {
-    const { status } = await call("POST", "/api/v1/user/login", { body: { username: dara.username, password: ben.loginKey } });
+    const { status } = await call("POST", "/api/v1/user/login", { body: { loginId: dara.loginId, password: ben.loginKey } });
     if (status === 429) return;
   }
   throw new Error("never blocked");
