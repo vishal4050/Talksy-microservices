@@ -13,6 +13,13 @@ const schema = new mongoose.Schema(
     publicKeys: { encryption: String, signing: String },
     // Private keys, encrypted in the browser with a key only the user has.
     keyBackup: { type: { iv: String, ct: String }, select: false },
+    // For a forgotten password: the same private keys, encrypted with a recovery
+    // code that only the user has, and the hash of a key derived from that code.
+    recovery: {
+      type: { key: String, backup: { iv: String, ct: String } },
+      select: false,
+    },
+    recoverySetAt: Date,
     avatar: {
       public_id: String,
       url: { type: String, required: true },

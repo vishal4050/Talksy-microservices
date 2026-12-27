@@ -8,9 +8,12 @@ import {
   getKeyBackup,
   getMyProfile,
   getPublicKeys,
+  getRecoveryBackup,
   login,
   logout,
   newUser,
+  resetPassword,
+  setRecovery,
   upgradeAccount,
 } from "./controllers/auth.js";
 import {
@@ -73,8 +76,8 @@ const publicKeys = () =>
     // Uncompressed P-256 points: 65 bytes.
     (keys) => isBase64(keys.encryption, 88, 88) && isBase64(keys.signing, 88, 88)
   );
-const keyBackup = () =>
-  jsonField("keyBackup", ({ iv, ct }) => isBase64(iv, 16, 16) && isBase64(ct, 100, 4000));
+const keyBackup = (field = "keyBackup") =>
+  jsonField(field, ({ iv, ct }) => isBase64(iv, 16, 16) && isBase64(ct, 100, 4000));
 
 const user = express.Router();
 
@@ -103,6 +106,12 @@ user.post(
   ),
   upgradeAccount
 );
+user.post("/recover", validate(username(), loginKey("recoveryKey")), getRecoveryBackup);
+user.put(
+  "/recover",
+  validate(username(), loginKey("recoveryKey"), loginKey("newPassword"), keyBackup()),
+  resetPassword
+);
 user.post("/logout", logout);
 
 user.use(isAuthenticated);
@@ -112,6 +121,11 @@ user.put(
   "/password",
   validate(loginKey(), loginKey("newPassword"), keyBackup()),
   changePassword
+);
+user.put(
+  "/recovery",
+  validate(loginKey(), loginKey("recoveryKey"), keyBackup("recoveryBackup")),
+  setRecovery
 );
 user.post(
   "/keys",

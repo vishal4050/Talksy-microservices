@@ -13,10 +13,11 @@ const DUMMY_HASH = bcrypt.hashSync("no such user", 10);
 
 const hash = (value) => bcrypt.hash(value, 10);
 
-/** Checks a password with a limit per account, on top of the limit per IP. */
-const checkPassword = async (filter, password, { upgraded = true } = {}) => {
-  const user = await User.findOne(filter).select("+password +keyBackup");
-  const key = `talksy:failed-login:${user?._id ?? JSON.stringify(filter)}`;
+const failureKey = (kind, account) => `talksy:failed-${kind}:${account}`;
+
+/** Stops guessing with a limit per account, on top of the limit per IP. */
+const checkSecret = async ({ kind, filter, user, secret, hashed, isAllowed, message }) => {
+  const key = failureKey(kind, user?._id ?? JSON.stringify(filter));
 
   // Counted before the check, so parallel guesses can't slip through.
   const failures = await bus.redis.incr(key);
@@ -24,17 +25,44 @@ const checkPassword = async (filter, password, { upgraded = true } = {}) => {
   if (failures > MAX_FAILURES)
     throw new ErrorHandler("Too many attempts, please try again later", 429);
 
-  const matches = await bcrypt.compare(password, user?.password ?? DUMMY_HASH);
-  if (!user || !matches || Boolean(user.keyVersion) !== upgraded)
-    throw new ErrorHandler(WRONG_LOGIN, 401);
+  const matches = await bcrypt.compare(secret, hashed ?? DUMMY_HASH);
+  if (!matches || !isAllowed) throw new ErrorHandler(message, 401);
 
   await bus.redis.del(key);
   return user;
 };
 
+const checkPassword = async (filter, password, { upgraded = true } = {}) => {
+  const user = await User.findOne(filter).select("+password +keyBackup");
+  return checkSecret({
+    kind: "login",
+    filter,
+    user,
+    secret: password,
+    hashed: user?.password,
+    isAllowed: user && Boolean(user.keyVersion) === upgraded,
+    message: WRONG_LOGIN,
+  });
+};
+
+const checkRecoveryKey = async ({ username, recoveryKey }) => {
+  const filter = { username };
+  const user = await User.findOne(filter).select("+recovery");
+  return checkSecret({
+    kind: "recovery",
+    filter,
+    user,
+    secret: recoveryKey,
+    hashed: user?.recovery?.key,
+    // The same answer for a wrong name, a wrong code and an account without one.
+    isAllowed: Boolean(user?.recovery?.key),
+    message: "Invalid username or recovery code",
+  });
+};
+
 const sendSession = async (res, user, code, message) => {
   await sessions.create(res, user._id);
-  const { password, keyBackup, ...profile } = user.toObject();
+  const { password, keyBackup, recovery, ...profile } = user.toObject();
   res.status(code).json({ success: true, user: profile, keyBackup, message });
 };
 
@@ -119,6 +147,44 @@ export const changePassword = TryCatch(async (req, res) => {
   if (sessionIds.length) await bus.publish(DOMAIN.SESSIONS_ENDED, { sessionIds });
 
   res.json({ success: true, message: "Password changed, other devices are logged out" });
+});
+
+/** Stores a recovery code, or replaces the one before. */
+export const setRecovery = TryCatch(async (req, res) => {
+  const { password, recoveryKey, recoveryBackup } = req.body;
+  const user = await checkPassword({ _id: req.user }, password);
+
+  user.recovery = { key: await hash(recoveryKey), backup: recoveryBackup };
+  user.recoverySetAt = new Date();
+  await user.save();
+  res.json({
+    success: true,
+    recoverySetAt: user.recoverySetAt,
+    message: "Recovery code saved",
+  });
+});
+
+/** Forgotten password, step 1: the keys, which only the code can open. */
+export const getRecoveryBackup = TryCatch(async (req, res) => {
+  const user = await checkRecoveryKey(req.body);
+  res.json({ success: true, recoveryBackup: user.recovery.backup });
+});
+
+/** Step 2: the same keys, encrypted for a new password. */
+export const resetPassword = TryCatch(async (req, res) => {
+  const { newPassword, keyBackup } = req.body;
+  const user = await checkRecoveryKey(req.body);
+
+  user.password = await hash(newPassword);
+  user.keyBackup = keyBackup;
+  await user.save();
+  // Someone who failed to remember the password may be locked out by now.
+  await bus.redis.del(failureKey("login", user._id));
+
+  const sessionIds = await sessions.endOthers(user._id);
+  if (sessionIds.length) await bus.publish(DOMAIN.SESSIONS_ENDED, { sessionIds });
+
+  await sendSession(res, user, 200, "Password changed, you are logged in");
 });
 
 export const getMyProfile = TryCatch(async (req, res, next) => {
