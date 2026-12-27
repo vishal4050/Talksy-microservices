@@ -59,7 +59,8 @@ const UpgradeAccount = ({ onBack }) => {
       </Typography>
       <Typography variant="body2" color="text.secondary" mt="1rem">
         Your account gets its own encryption keys. The new password protects them
-        and is never sent to the server. Nobody can reset it, so write it down.
+        and is never sent to the server. Afterwards, set up a recovery code in case you
+        forget it.
       </Typography>
       {field("username", "Username")}
       {field("oldPassword", "Old Password", "password")}

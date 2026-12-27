@@ -6,8 +6,8 @@ const initialState = {
   isAddMember: false,
   isNotification: false,
   isSearch: false,
+  isRecovery: false,
   isFileMenu: false,
-  uploadingLoader: false,
 };
 
 const miscSlice = createSlice({
@@ -29,8 +29,8 @@ const miscSlice = createSlice({
     setIsFileMenu: (state, action) => {
       state.isFileMenu = action.payload;
     },
-    setUploadingLoader: (state, action) => {
-      state.uploadingLoader = action.payload;
+    setIsRecovery: (state, action) => {
+      state.isRecovery = action.payload;
     },
   },
   extraReducers: (builder) => {
@@ -45,5 +45,5 @@ export const {
   setIsNotification,
   setIsSearch,
   setIsFileMenu,
-  setUploadingLoader,
+  setIsRecovery,
 } = miscSlice.actions;

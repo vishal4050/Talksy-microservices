@@ -1,10 +1,10 @@
-import { Logout as LogoutIcon, Password as PasswordIcon } from "@mui/icons-material";
+import { Key as KeyIcon, Logout as LogoutIcon, Password as PasswordIcon } from "@mui/icons-material";
 import { Button, Divider, Drawer, Stack, Typography } from "@mui/material";
 import moment from "moment";
 import React from "react";
 import AvatarCard from "../shared/AvatarCard";
 
-const Profile = ({ user, onClose, onChangePassword, onLogout }) => (
+const Profile = ({ user, onClose, onChangePassword, onRecovery, onLogout }) => (
   <Drawer anchor="right" open onClose={onClose}>
     <Stack width="min(20rem, 85vw)" p={3} spacing={2} height="100%">
       <Stack alignItems="center" spacing={1} pt={2}>
@@ -18,6 +18,9 @@ const Profile = ({ user, onClose, onChangePassword, onLogout }) => (
       <Stack flex={1} justifyContent="flex-end" spacing={1}>
         <Button startIcon={<PasswordIcon />} variant="outlined" onClick={onChangePassword}>
           Change password
+        </Button>
+        <Button startIcon={<KeyIcon />} variant="outlined" onClick={onRecovery}>
+          {user?.recoverySetAt ? "New recovery code" : "Set up password recovery"}
         </Button>
         <Button startIcon={<LogoutIcon />} color="inherit" onClick={onLogout}>
           Log out

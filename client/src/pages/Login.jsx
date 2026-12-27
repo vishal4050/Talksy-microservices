@@ -29,12 +29,17 @@ import { unlockAccount } from "../crypto/account";
 import { createIdentity, deriveSecrets, MIN_PASSWORD } from "../crypto/keys";
 import { cleanAvatar } from "../utils/avatar";
 import Logo from "../components/shared/Logo";
+import ForgotPassword from "../components/auth/ForgotPassword";
+import RecoveryCode from "../components/auth/RecoveryCode";
 import UpgradeAccount from "../components/auth/UpgradeAccount";
+import { setUpRecovery } from "../crypto/recovery";
 
 const Login = () => {
   const [isLogin, setIsLogin] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [isUpgrade, setIsUpgrade] = useState(false);
+  const [isForgot, setIsForgot] = useState(false);
+  const [created, setCreated] = useState(null); // new account: { user, code }
   const [showPassword, setShowPassword] = useState(false);
 
   const name = useInputValidation("");
@@ -115,11 +120,21 @@ const Login = () => {
         { withCredentials: true }
       );
       await unlockAccount(data.user, data.keyBackup, backupKey);
-
-      dispatch(userExists(data.user));
       toast.success(data.message, {
         id: toastId,
       });
+
+      try {
+        const { code, recoverySetAt } = await setUpRecovery(
+          data.user.username,
+          { loginKey, backupKey },
+          data.keyBackup
+        );
+        setCreated({ user: { ...data.user, recoverySetAt }, code });
+      } catch {
+        // The account works without a code. The home page offers it again.
+        dispatch(userExists(data.user));
+      }
     } catch (error) {
       toast.error(error?.response?.data?.message || error.message || "Something Went Wrong", {
         id: toastId,
@@ -151,7 +166,7 @@ const Login = () => {
         onChange={password.changeHandler}
         helperText={
           !isLogin &&
-          `At least ${MIN_PASSWORD} characters. It also unlocks your messages. Nobody can reset it, so write it down.`
+          `At least ${MIN_PASSWORD} characters. It also unlocks your messages.`
         }
         InputProps={{
           endAdornment: (
@@ -195,7 +210,17 @@ const Login = () => {
 
       <Stack alignItems="center" justifyContent="center" p={3} bgcolor="background.paper">
         <Box width="100%" maxWidth="24rem">
-          {isUpgrade ? (
+          {created ? (
+            <RecoveryCode
+              code={created.code}
+              onDone={() => dispatch(userExists(created.user))}
+            />
+          ) : isForgot ? (
+            <ForgotPassword
+              initialUsername={username.value}
+              onBack={() => setIsForgot(false)}
+            />
+          ) : isUpgrade ? (
             <UpgradeAccount onBack={() => setIsUpgrade(false)} />
           ) : (
             <>
@@ -249,6 +274,11 @@ const Login = () => {
                   <Button type="submit" variant="contained" size="large" disabled={isLoading}>
                     {isLogin ? "Log in" : "Sign up"}
                   </Button>
+                  {isLogin && (
+                    <Button disabled={isLoading} onClick={() => setIsForgot(true)}>
+                      Forgot password?
+                    </Button>
+                  )}
                   {isLogin && (
                     <Button
                       size="small"

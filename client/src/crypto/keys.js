@@ -48,6 +48,33 @@ export const deriveSecrets = async (username, password) => {
   };
 };
 
+// ---------------------------------------------------------- recovery code
+//
+// A second way to open the key backup, for a forgotten password. It works like
+// the password: the server gets a derived key and never the code itself.
+
+const CODE_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // no I, L, O, U
+
+/** 24 random characters (120 bits), such as "7K2M-...". */
+export const createRecoveryCode = () =>
+  Array.from(randomBytes(24), (byte) => CODE_LETTERS[byte % 32])
+    .join("")
+    .match(/.{4}/g)
+    .join("-");
+
+/** Forgives small letters, missing dashes and look-alike characters. */
+const normalizeCode = (code) =>
+  code
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, "")
+    .replace(/O/g, "0")
+    .replace(/[IL]/g, "1");
+
+export const isRecoveryCode = (code) => normalizeCode(code).length === 24;
+
+export const deriveRecoverySecrets = (username, code) =>
+  deriveSecrets(username, `talksy-recovery-v2:${normalizeCode(code)}`);
+
 const backupContext = (username) => utf8(`talksy-backup-v2:${username.trim()}`);
 
 const sealBackup = async (secret, backupKey, username) => {

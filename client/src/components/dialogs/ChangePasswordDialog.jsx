@@ -70,8 +70,8 @@ const ChangePasswordDialog = ({ onClose }) => {
             onChange={(e) => setNext(e.target.value)}
           />
           <Typography variant="caption" color="text.secondary">
-            Your other devices will be logged out. Nobody can reset this password,
-            so write it down.
+            Your other devices will be logged out. If you have a recovery code, it
+            keeps working.
           </Typography>
           <Button type="submit" variant="contained" disabled={isLoading}>
             Change Password

@@ -14,7 +14,12 @@ import { lockAccount } from "../../crypto/account";
 import { transformImage } from "../../lib/features";
 import { useGetNotificationsQuery } from "../../redux/api/api";
 import { userNotExists } from "../../redux/reducers/auth";
-import { setIsNewGroup, setIsNotification, setIsSearch } from "../../redux/reducers/misc";
+import {
+  setIsNewGroup,
+  setIsNotification,
+  setIsRecovery,
+  setIsSearch,
+} from "../../redux/reducers/misc";
 import Logo from "../shared/Logo";
 
 const SearchDialog = lazy(() => import("../specific/Search"));
@@ -22,10 +27,11 @@ const NotificationDialog = lazy(() => import("../specific/Notifications"));
 const NewGroupDialog = lazy(() => import("../specific/NewGroup"));
 const ProfileDrawer = lazy(() => import("../specific/Profile"));
 const ChangePasswordDialog = lazy(() => import("../dialogs/ChangePasswordDialog"));
+const RecoveryDialog = lazy(() => import("../dialogs/RecoveryDialog"));
 
 const Header = ({ user }) => {
   const dispatch = useDispatch();
-  const { isSearch, isNotification, isNewGroup } = useSelector((state) => state.misc);
+  const { isSearch, isNotification, isNewGroup, isRecovery } = useSelector((state) => state.misc);
   const [isProfile, setIsProfile] = useState(false);
   const [isChangePassword, setIsChangePassword] = useState(false);
 
@@ -98,8 +104,13 @@ const Header = ({ user }) => {
               setIsProfile(false);
               setIsChangePassword(true);
             }}
+            onRecovery={() => {
+              setIsProfile(false);
+              dispatch(setIsRecovery(true));
+            }}
           />
         )}
+        {isRecovery && <RecoveryDialog onClose={() => dispatch(setIsRecovery(false))} />}
         {isChangePassword && (
           <ChangePasswordDialog onClose={() => setIsChangePassword(false)} />
         )}
