@@ -64,6 +64,12 @@ Check that everything works: `npm run smoke`. It creates test users, so use it o
 - `client/.env.example`: settings for the React app.
 - `services/*/.env.example`: only for deploying one service on its own.
 
+### Email and text messages
+
+Sign up and "Forgot password?" send one-time codes. Set `SMTP_HOST`, `SMTP_USER` and `SMTP_PASSWORD` in `.env` to send them by email. Any mail provider works; with Gmail, use an [app password](https://myaccount.google.com/apppasswords). **Until then, `npm run dev` prints the codes in its terminal**, and in production (and Docker Compose) sign up does not work.
+
+Phone numbers are always asked for and can be used to log in. They are only checked with an SMS code, and used for password codes, if the `TWILIO_...` settings are filled in too.
+
 The admin panel is at http://localhost:5173/admin. The password is `ADMIN_SECRET_KEY` in `.env`.
 
 ## Bring over data from the old Talksy
@@ -87,6 +93,8 @@ Old messages stay readable and are marked as not end-to-end encrypted: the old a
 
 Editing works the same way with `message.edited`. The sender can edit a message for 15 minutes (`EDIT_WINDOW_MS` in `message-service` and in `client/src/constants/config.js`). An edit is encrypted only for people who could already read the original.
 
+"Delete for everyone" (`message.deleted`) removes the text and files from the database and leaves a note. It works for two and a half days (`DELETE_WINDOW_MS`). "Delete for me" hides the message for one person at any time.
+
 Deleting a chat works the same way: `chat.deleted` makes `message-service` delete the messages, and `media.orphaned` makes `media-service` delete the files. If a service is down, it handles the events when it is back.
 
 ## Deploying
@@ -108,13 +116,17 @@ Deleting a chat works the same way: `chat.deleted` makes `message-service` delet
 
 **Forgotten password.** At sign up, the browser makes a recovery code and stores a second backup of the private keys, encrypted with it. The server gets a key derived from the code, never the code itself. With the code, a user can set a new password and keep all messages. Anyone who has the code can open the account, so it needs the same care as a password.
 
-**Fake keys.** The app remembers each person's key and blocks messages if it ever changes. The lock button in a chat shows a code to compare with the other person. New group members must be confirmed before you can write.
+Without it, a one-time code or link sent by email or SMS proves who the user is, but it can't open the encrypted messages. The account then gets new keys: friends and groups stay, old messages can't be read any more. Friends see that the security code has changed and must confirm it before they can write.
+
+**Login names.** New accounts have a random internal username. The login page asks the server which one belongs to an email or phone number, and gets a made-up one if there is no account.
+
+**Fake keys.** The app remembers each person's key and blocks messages if it changes, until the user confirms the new one. The lock button in a chat shows a code to compare with the other person. New group members must be confirmed before you can write.
 
 **Server.** Sessions can be ended at once and are stored hashed. Password attempts are limited per IP address and per account. Uploads are checked by content. In Docker, databases need a password and are not reachable from outside, and each service gets only the secrets it uses.
 
 ### What it does not protect
 
-- **Someone who loses both the password and the recovery code** loses the account and its messages. That is the price of nobody else being able to read them. Accounts from before recovery codes existed have none until the user sets one up in the profile.
+- **Someone who loses both the password and the recovery code** loses their old messages. That is the price of nobody else being able to read them. Accounts from before recovery codes existed have none until the user sets one up in the profile.
 - An edited message is marked as edited by the sender's app. The server could keep showing readers the old version.
 - The server still sees who writes to whom and when, message sizes, names, group names and profile pictures.
 - The server delivers the web app itself. Someone who takes over the server could deliver a changed app that leaks messages. This is true for every encrypted chat that runs in a browser.

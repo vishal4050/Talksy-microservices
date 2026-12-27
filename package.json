@@ -29,6 +29,7 @@
     "@talksy/shared": "*",
     "concurrently": "^9.1.0",
     "socket.io-client": "^4.8.0",
-    "hash-wasm": "^4.12.0"
+    "hash-wasm": "^4.12.0",
+    "ioredis": "^5.4.1"
   }
 }

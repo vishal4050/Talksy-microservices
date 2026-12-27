@@ -1,11 +1,15 @@
 // Runs the main features against a running Talksy: npm run smoke
 // It creates four throwaway users, so don't point it at production.
+// It can't read emails, so it writes its own sign up codes into Redis: REDIS_URL
+// in .env must be reachable from here (npm run infra opens it).
 // It uses up the login limit: wait 15 minutes, or empty Redis, to run it again.
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
+import Redis from "ioredis";
 import { io } from "socket.io-client";
 // The same encryption code the browser runs.
 import { decryptFile, decryptMessage, encryptFile, encryptMessage, parseEnvelope } from "../client/src/crypto/envelope.js";
@@ -21,6 +25,21 @@ const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
   "base64"
 );
+
+const redis = new Redis(process.env.REDIS_URL);
+redis.on("error", (err) => {
+  console.error(`Redis is not reachable (REDIS_URL): ${err.message}`);
+  process.exit(1);
+});
+const CODE = "123456";
+/** The same as createCode in services/user-service/src/codes.js. */
+const plantCode = (purpose, target) =>
+  redis.set(
+    `talksy:code:${purpose}:${target}`,
+    createHmac("sha256", process.env.INTERNAL_API_KEY).update(`${purpose}:${target}:${CODE}`).digest("hex"),
+    "EX", 600
+  );
+let phoneNumber = 7_000_000_000 + (Date.now() % 1_000_000_000);
 
 let passed = 0;
 const test = async (name, fn) => {
@@ -60,22 +79,25 @@ const PASSWORD = "correct horse battery";
 const signUpForm = async (name, username) => {
   const { loginKey, backupKey } = await deriveSecrets(username, PASSWORD);
   const { publicKeys, keyBackup } = await createIdentity(username, backupKey);
+  const contact = { email: `${username}@example.com`.toLowerCase(), phone: `+91${phoneNumber++}` };
+  await plantCode("check", contact.email);
+  await plantCode("check", contact.phone); // only used when SMS is set up
   const form = new FormData();
   Object.entries({
-    name, username, bio: "Smoke test", password: loginKey,
+    name, username, ...contact, emailCode: CODE, phoneCode: CODE, bio: "Smoke test", password: loginKey,
     publicKeys: JSON.stringify(publicKeys), keyBackup: JSON.stringify(keyBackup),
   }).forEach(([key, value]) => form.append(key, value));
   form.append("avatar", new Blob([PNG], { type: "image/png" }), "avatar.png");
-  return { form, loginKey, backupKey };
+  return { form, loginKey, backupKey, ...contact };
 };
 
 const signUp = async (name) => {
   const username = `${name.toLowerCase()}_${run}`;
-  const { form, loginKey, backupKey } = await signUpForm(`${name} ${run}`, username);
+  const { form, loginKey, backupKey, email, phone } = await signUpForm(`${name} ${run}`, username);
   const { data, cookie } = await expect(201, "POST", "/api/v1/user/new", { body: form });
   assert.ok(!data.user.password && !data.user.keyBackup, "secrets must not be in the profile");
   return {
-    id: data.user._id, name: data.user.name, username, avatar: data.user.avatar.url, cookie,
+    email, phone, id: data.user._id, name: data.user.name, username, avatar: data.user.avatar.url, cookie,
     loginKey, publicKeys: data.user.publicKeys,
     identity: await unlockIdentity(data.keyBackup, backupKey, username),
   };
@@ -140,6 +162,15 @@ await test("login works, wrong password and query objects are refused", async ()
   await expect(400, "POST", "/api/v1/user/login", login({ username: { $ne: null } }));
   // A real password must never be accepted, or people would get used to sending it.
   await expect(400, "POST", "/api/v1/user/login", login({ password: PASSWORD }));
+});
+
+await test("email and phone number lead to the account", async () => {
+  for (const identifier of [asha.email, asha.phone, asha.username]) {
+    const { data } = await expect(200, "POST", "/api/v1/user/identify", { body: { identifier } });
+    assert.equal(data.username, asha.username);
+  }
+  // Someone without an account gets a made up name, not an error.
+  await expect(200, "POST", "/api/v1/user/identify", { body: { identifier: "nobody@example.com" } });
 });
 
 await test("a taken username and fake pictures are refused", async () => {
@@ -311,6 +342,23 @@ await test("files are stored encrypted and only members can open them", async ()
   await assert.rejects(decryptFile(damaged, infos[1]));
 });
 
+await test("messages can be deleted for everyone or only for me", async () => {
+  const url = `/api/v1/chat/message/${direct._id}`;
+  const list = async (user) => (await expect(200, "GET", url, { cookie: user.cookie })).data.messages;
+  const [first] = await list(asha);
+
+  await expect(200, "PUT", `/api/v1/chat/message/${first._id}/hide`, { cookie: ben.cookie });
+  assert.ok(!(await list(ben)).some(({ _id }) => _id === first._id));
+  assert.ok((await list(asha)).some(({ _id }) => _id === first._id));
+
+  await expect(403, "DELETE", `/api/v1/chat/message/${first._id}`, { cookie: ben.cookie });
+  const live = next(sockets[ben.id], "MESSAGE_DELETED");
+  await expect(200, "DELETE", `/api/v1/chat/message/${first._id}`, { cookie: asha.cookie });
+  assert.equal((await live).messageId, first._id);
+  const deleted = (await list(asha)).find(({ _id }) => _id === first._id);
+  assert.ok(deleted.deletedAt && !deleted.content);
+});
+
 await test("groups: create, rename, add, remove and leave", async () => {
   await befriend(asha, chen);
   await befriend(asha, dara);
@@ -419,6 +467,22 @@ await test("a forgotten password can be replaced with the recovery code", async 
   assert.deepEqual(identity.publicKeys, asha.publicKeys);
 });
 
+await test("a password reset by code gives new keys and tells friends", async () => {
+  await plantCode("reset", dara.id);
+  await expect(400, "POST", "/api/v1/user/forgot/verify", { body: { identifier: dara.email, code: "000000" } });
+  const { data: proof } = await expect(200, "POST", "/api/v1/user/forgot/verify", { body: { identifier: dara.email, code: CODE } });
+  const after = await deriveSecrets(dara.username, "one more password");
+  const keys = await createIdentity(dara.username, after.backupKey);
+  const told = next(sockets[chen.id], "KEYS_CHANGED");
+  const reset = { resetToken: proof.resetToken, newPassword: after.loginKey, ...keys };
+  await expect(200, "PUT", "/api/v1/user/reset", { body: reset });
+  assert.equal((await told).userId, dara.id);
+  await expect(400, "PUT", "/api/v1/user/reset", { body: reset });
+  const { data } = await expect(200, "POST", "/api/v1/user/keys", { cookie: chen.cookie, body: { ids: [dara.id] } });
+  assert.deepEqual(data.keys[0].publicKeys, keys.publicKeys);
+  assert.deepEqual(data.keys[0].previousKeys, [dara.publicKeys]);
+});
+
 await test("logout ends the session and the live connection at once", async () => {
   const kicked = new Promise((resolve) => sockets[chen.id].on("disconnect", resolve));
   await expect(200, "POST", "/api/v1/user/logout", { cookie: chen.cookie });
@@ -435,4 +499,5 @@ await test("guessing a password is stopped per account", async () => {
 });
 
 Object.values(sockets).forEach((socket) => socket.disconnect());
+redis.disconnect();
 console.log(`\n${passed} checks passed${process.exitCode ? ", some failed" : ""}`);
